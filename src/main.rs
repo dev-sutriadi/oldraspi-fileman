@@ -10,17 +10,19 @@ use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 use x11rb::wrapper::ConnectionExt as _;
 
-const ROW: i32 = 20;
-const TOP: i32 = 28;
-const BOT: i32 = 22;
+const ROW: i32 = 28;
+const TOP: i32 = 104;
+const BOT: i32 = 32;
 const FONT_PX: f32 = 13.0;
 
-const BG: u32 = 0xffffff;
-const BAR: u32 = 0xe8e8e8;
-const FG: u32 = 0x202020;
-const DIM: u32 = 0x707070;
-const SELBG: u32 = 0x3070c0;
-const CURBG: u32 = 0xc8d8f0;
+const BG: u32 = 0xf5f7fa;
+const BAR: u32 = 0xffffff;
+const FG: u32 = 0x253247;
+const DIM: u32 = 0x718096;
+const SELBG: u32 = 0xe7efff;
+const CURBG: u32 = 0xf0f4fa;
+const ACCENT: u32 = 0x2864dc;
+const BORDER: u32 = 0xe4e8ef;
 
 enum Prompt {
     Rename(PathBuf),
@@ -227,37 +229,61 @@ impl App {
     fn draw(&self, ui: &mut Ui, fb: &mut Fb) {
         fb.px.fill(BG);
         let w = fb.w;
-        fb.rect(0, 0, w, TOP, BAR);
-        let path = self.cwd.to_string_lossy().into_owned();
-        ui.text(fb, 8, 19, &path, FG, w - 16);
+
+        // Compact title bar.
+        fb.rect(0, 0, w, 34, BAR);
+        fb.rect(0, 33, w, 1, BORDER);
+        ui.text(fb, 16, 22, "Files", FG, 120);
+        ui.text(fb, w - 164, 22, "RFM  •  Raspberry Pi", DIM, 150);
+
+        // Location bar.
+        fb.rect(0, 34, w, 44, BAR);
+        fb.rect(12, 42, 32, 26, 0xf0f3f8);
+        ui.text(fb, 23, 60, "‹", FG, 18);
+        fb.rect(50, 42, 32, 26, 0xf0f3f8);
+        ui.text(fb, 61, 60, "↑", FG, 18);
+        fb.rect(90, 42, (w - 102).max(20), 26, BG);
+        ui.text(fb, 100, 60, &self.cwd.to_string_lossy(), FG, w - 120);
+        fb.rect(0, 77, w, 1, BORDER);
+
+        // File list heading.
+        fb.rect(0, TOP - 26, w, 26, BG);
+        ui.text(fb, 18, TOP - 9, "NAME", DIM, w - 180);
+        ui.text(fb, w - 142, TOP - 9, "SIZE", DIM, 65);
+        fb.rect(0, TOP - 1, w, 1, BORDER);
+
         let n = self.visible_rows(fb.h);
         for (row, i) in (self.scroll..self.entries.len().min(self.scroll + n)).enumerate() {
             let e = &self.entries[i];
             let y = TOP + row as i32 * ROW;
-            let selected = self.sel.contains(&i);
-            if selected {
-                fb.rect(0, y, w, ROW, SELBG);
+            if self.sel.contains(&i) {
+                fb.rect(8, y, w - 16, ROW, SELBG);
             } else if i == self.cur {
-                fb.rect(0, y, w, ROW, CURBG);
+                fb.rect(8, y, w - 16, ROW, CURBG);
             }
-            draw_icon(fb, 6, y + 3, e.is_dir);
-            let fg = if selected { 0xffffff } else { FG };
-            let sz = if e.is_dir { String::new() } else { fsops::human(e.size) };
-            let sw = ui.width(&sz);
-            ui.text(fb, 28, y + 15, &e.name, fg, w - 28 - sw - 24);
-            ui.text(fb, w - sw - 10, y + 15, &sz, if selected { 0xffffff } else { DIM }, sw + 2);
+
+            let icon_color = if e.is_dir { 0xd69b32 } else { 0x7890aa };
+            draw_icon(fb, 19, y + 7, e.is_dir);
+            let size = if e.is_dir { String::new() } else { fsops::human(e.size) };
+            let size_width = ui.width(&size);
+            ui.text(fb, 46, y + 19, &e.name, if e.is_dir { ACCENT } else { FG }, w - 205 - size_width);
+            ui.text(fb, w - size_width - 24, y + 19, &size, DIM, size_width + 2);
+            let _ = icon_color;
         }
-        let by = fb.h - BOT;
-        fb.rect(0, by, w, BOT, BAR);
-        let line = if let Some((k, t)) = &self.prompt {
-            let label = if matches!(k, Prompt::NewDir) { "Folder baru" } else { "Ganti nama" };
-            format!("{label}: {t}_")
+
+        // Status bar.
+        let bottom = fb.h - BOT;
+        fb.rect(0, bottom, w, BOT, BAR);
+        fb.rect(0, bottom, w, 1, BORDER);
+        let line = if let Some((kind, text)) = &self.prompt {
+            let label = if matches!(kind, Prompt::NewDir) { "New folder" } else { "Rename" };
+            format!("{label}: {text}_")
         } else if !self.msg.is_empty() {
             self.msg.clone()
         } else {
-            format!("{} item{}", self.entries.len(), if self.sel.is_empty() { String::new() } else { format!(", {} dipilih", self.sel.len()) })
+            format!("{} items  ·  {} selected", self.entries.len(), self.sel.len())
         };
-        ui.text(fb, 8, by + 15, &line, FG, w - 16);
+        ui.text(fb, 16, bottom + 21, &line, DIM, w - 32);
     }
 }
 
