@@ -105,9 +105,14 @@ mod tests {
 
     #[test]
     fn binary_extensions_use_desktop_default() {
+        let root = std::env::temp_dir().join(format!("rfm-binary-ext-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
         for name in ["photo.png", "archive.tar", "movie.mp4", "document.pdf"] {
-            assert_eq!(handler_for(Path::new(name)).unwrap(), Handler::DesktopDefault, "{name}");
+            let path = root.join(name);
+            std::fs::write(&path, b"\\0binary").unwrap();
+            assert_eq!(handler_for(&path).unwrap(), Handler::DesktopDefault, "{name}");
         }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
