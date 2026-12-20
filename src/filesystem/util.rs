@@ -109,7 +109,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         for name in ["photo.png", "archive.tar", "movie.mp4", "document.pdf"] {
             let path = root.join(name);
-            std::fs::write(&path, b"\\0binary").unwrap();
+            std::fs::write(&path, b"\0binary").unwrap();
             assert_eq!(handler_for(&path).unwrap(), Handler::DesktopDefault, "{name}");
         }
         let _ = std::fs::remove_dir_all(root);
