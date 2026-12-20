@@ -24,12 +24,6 @@ pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
 
 fn exists(path:&Path)->bool { fs::symlink_metadata(path).is_ok() }
 
-fn absolute_entry(path:&Path)->io::Result<PathBuf> {
-    let parent=path.parent().unwrap_or(Path::new("."));
-    let name=path.file_name().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"path has no filename"))?;
-    Ok(fs::canonicalize(parent)?.join(name))
-}
-
 // Canonicalize the parent, not the final path component: the final component
 // may itself be a symlink and must remain the object being moved or copied.
 fn absolute_entry(path:&Path)->io::Result<PathBuf> {
