@@ -251,6 +251,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wm_delete = conn.intern_atom(false, b"WM_DELETE_WINDOW")?.reply()?.atom;
     conn.change_property32(PropMode::REPLACE, win, wm_protocols, AtomEnum::ATOM, &[wm_delete])?;
     conn.map_window(win)?;
+    // Some lightweight window managers do not assign focus immediately on map.
+    // Request it explicitly so arrow-key navigation works as soon as the window opens.
+    conn.set_input_focus(InputFocus::PARENT, win, CURRENT_TIME)?;
     conn.flush()?;
 
     let (kmin, kmax) = (conn.setup().min_keycode, conn.setup().max_keycode);
