@@ -2,6 +2,7 @@ use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
+use crate::ui::FONT_PX;
 
 pub(crate) struct Fb {
     pub(crate) w: i32,

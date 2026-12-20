@@ -4,7 +4,7 @@ mod ui;
 
 use filesystem::Entry;
 use ui::{draw_icon, load_font, present, Fb, Out, Ui, BG, BAR, FG, DIM, SELBG, CURBG, ACCENT, BORDER, ROW, TOP, BOT};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xproto::*;
