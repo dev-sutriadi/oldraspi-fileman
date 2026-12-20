@@ -117,7 +117,7 @@ struct App {
 
 impl App {
     fn load(&mut self, select: Option<&str>) {
-        match fsops::list_dir(&self.cwd, self.hidden) {
+        match filesystem::list_dir(&self.cwd, self.hidden) {
             Ok(e) => self.entries = e,
             Err(e) => {
                 self.msg = format!("Gagal membuka: {e}");
@@ -149,7 +149,7 @@ impl App {
         let p = self.cwd.join(&e.name);
         if e.is_dir {
             self.go(p, None);
-        } else if let Err(err) = fsops::open(&p) {
+        } else if let Err(err) = filesystem::open(&p) {
             self.msg = format!("Gagal membuka: {err}");
         }
     }
@@ -161,7 +161,7 @@ impl App {
         let t = self.targets();
         let (mut ok, mut err) = (0, None);
         for p in &t {
-            match fsops::trash(p) {
+            match filesystem::trash(p) {
                 Ok(()) => ok += 1,
                 Err(e) => err = Some(e.to_string()),
             }
@@ -178,7 +178,7 @@ impl App {
         let Some((items, cut)) = self.clip.clone() else { return };
         let mut err = None;
         for p in &items {
-            if let Err(e) = fsops::paste(p, &self.cwd, cut) {
+            if let Err(e) = filesystem::paste(p, &self.cwd, cut) {
                 err = Some(e.to_string());
             }
         }
@@ -259,7 +259,7 @@ impl App {
             }
 
             draw_icon(fb, 19, y + 7, e.is_dir);
-            let size = if e.is_dir { String::new() } else { fsops::human(e.size) };
+            let size = if e.is_dir { String::new() } else { filesystem::human(e.size) };
             let size_width = ui.width(&size);
             ui.text(fb, 46, y + 19, &e.name, if e.is_dir { ACCENT } else { FG }, w - 205 - size_width);
             ui.text(fb, w - size_width - 24, y + 19, &size, DIM, size_width + 2);

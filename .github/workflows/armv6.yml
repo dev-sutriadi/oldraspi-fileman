@@ -9,7 +9,7 @@ permissions:
   contents: write
 jobs:
   checks:
-    name: Format and filesystem tests
+    name: Filesystem tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
