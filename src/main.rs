@@ -1,8 +1,8 @@
 //! rfm: pengelola berkas ringan. Render CPU ke framebuffer, ditampilkan lewat X11 (x11rb murni Rust).
-mod fsops;
+mod filesystem;
 
 use fontdue::{Font, FontSettings, Metrics};
-use fsops::Entry;
+use filesystem::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use x11rb::connection::{Connection, RequestConnection};
