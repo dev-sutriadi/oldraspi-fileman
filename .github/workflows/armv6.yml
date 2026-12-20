@@ -19,7 +19,8 @@ jobs:
           CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS: -C target-cpu=arm1176jzf-s -C target-feature=+crt-static -C link-self-contained=yes -C link-arg=-march=armv6 -C link-arg=-marm -C link-arg=-mfpu=vfp -C link-arg=-mfloat-abi=hard
         run: cargo build --locked --release --target arm-unknown-linux-musleabihf
       - name: Verifikasi ARMv6
-        run: arm-linux-gnueabihf-readelf -A target/arm-unknown-linux-musleabihf/release/rfm | grep 'Tag_CPU_arch: v6'
+        run: |
+          arm-linux-gnueabihf-readelf -A target/arm-unknown-linux-musleabihf/release/rfm | grep 'Tag_CPU_arch: v6'
       - name: Siapkan berkas rilis
         run: |
           mkdir dist
