@@ -14,6 +14,7 @@ use x11rb::wrapper::ConnectionExt as _;
 enum Prompt {
     Rename(PathBuf),
     NewDir,
+    NewFile,
     GoTo,
 }
 
@@ -130,6 +131,7 @@ impl App {
         }
         let r = match kind {
             Prompt::NewDir => std::fs::create_dir(self.cwd.join(&text)),
+            Prompt::NewFile => std::fs::OpenOptions::new().write(true).create_new(true).open(self.cwd.join(&text)).map(|_| ()),
             Prompt::Rename(p) => std::fs::rename(&p, self.cwd.join(&text)),
             Prompt::GoTo => unreachable!(),
         };
@@ -176,6 +178,23 @@ impl App {
         ui.text(fb, 26, 60, &self.cwd.to_string_lossy(), FG, w - 52);
         fb.rect(0, 77, w, 1, BORDER);
 
+        // Navigation and creation toolbar.
+        fb.rect(0, 78, w, 34, BG);
+        fb.rect(0, 111, w, 1, BORDER);
+        let tools = [
+            (12, 58, "Back"), (76, 58, "Up"), (140, 72, "Refresh"),
+            (220, 104, "New folder"), (332, 96, "New file"),
+        ];
+        for (x, bw, label) in tools {
+            fb.rect(x, 83, bw, 24, BAR);
+            fb.rect(x, 83, bw, 1, BORDER);
+            fb.rect(x, 106, bw, 1, BORDER);
+            fb.rect(x, 83, 1, 24, BORDER);
+            fb.rect(x + bw - 1, 83, 1, 24, BORDER);
+            let tw = ui.width(label);
+            ui.text(fb, x + (bw - tw) / 2, 100, label, FG, bw - 8);
+        }
+
         // File list heading.
         fb.rect(0, TOP - 26, w, 26, BG);
         ui.text(fb, 18, TOP - 9, "NAME", DIM, w - 180);
@@ -206,6 +225,7 @@ impl App {
         let line = if let Some((kind, text)) = &self.prompt {
             let label = match kind {
                 Prompt::NewDir => "New folder",
+                Prompt::NewFile => "New file",
                 Prompt::Rename(_) => "Rename",
                 Prompt::GoTo => "Go to",
             };
@@ -291,6 +311,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         4 => app.scroll = app.scroll.saturating_sub(3),
                         5 => app.scroll = (app.scroll + 3).min(app.entries.len().saturating_sub(n as usize)),
                         1 => {
+                            let mx = b.event_x as i32;
+                            let my = b.event_y as i32;
+                            if (78..112).contains(&my) {
+                                match mx {
+                                    12..=69 => {
+                                        if let Some(p) = app.back.pop() {
+                                            app.cwd = p;
+                                            app.load(None);
+                                        }
+                                    }
+                                    76..=134 => app.up(),
+                                    140..=212 => {
+                                        let selected = app.entries.get(app.cur).map(|e| e.name.clone());
+                                        app.load(selected.as_deref());
+                                        app.msg = "Direktori diperbarui".into();
+                                    }
+                                    220..=324 => app.prompt = Some((Prompt::NewDir, String::new())),
+                                    332..=428 => app.prompt = Some((Prompt::NewFile, String::new())),
+                                    _ => {}
+                                }
+                                last_click = (0, usize::MAX);
+                            } else {
                             let y = b.event_y as i32 - TOP;
                             if y >= 0 && y < n as i32 * ROW {
                                 let i = app.scroll + (y / ROW) as usize;
@@ -311,6 +353,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         last_click = (b.time, i);
                                     }
                                 }
+                            }
                             }
                         }
                         _ => {}
@@ -403,6 +446,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             (0x6c | 0x4c, true, _) => {
                                 app.prompt = Some((Prompt::GoTo, app.cwd.to_string_lossy().into_owned()));
                             }
+                            (0x6e | 0x4e, true, _) if shift => app.prompt = Some((Prompt::NewFile, String::new())),
                             (0x6e | 0x4e, true, _) => app.prompt = Some((Prompt::NewDir, String::new())),
                             (0x71 | 0x51, true, _) => break 'main,
                             _ => {}
