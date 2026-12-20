@@ -1,0 +1,17 @@
+name: armv6
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf qemu-user
+      - run: rustup target add arm-unknown-linux-musleabihf
+      - name: Build ARMv6
+        env:
+          CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS: -C target-cpu=arm1176jzf-s -C target-feature=+crt-static -C link-self-contained=yes -C link-arg=-march=armv6 -C link-arg=-marm -C link-arg=-mfpu=vfp -C link-arg=-mfloat-abi=hard
+        run: cargo build --locked --release --target arm-unknown-linux-musleabihf
+      - run: arm-linux-gnueabihf-readelf -A target/arm-unknown-linux-musleabihf/release/rfm | grep Tag_CPU_arch
+      - uses: actions/upload-artifact@v4
+        with: { name: rfm-armv6-musl, path: target/arm-unknown-linux-musleabihf/release/rfm }
