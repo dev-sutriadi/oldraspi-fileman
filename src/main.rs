@@ -238,12 +238,8 @@ impl App {
 
         // Location bar.
         fb.rect(0, 34, w, 44, BAR);
-        fb.rect(12, 42, 32, 26, 0xf0f3f8);
-        ui.text(fb, 23, 60, "‹", FG, 18);
-        fb.rect(50, 42, 32, 26, 0xf0f3f8);
-        ui.text(fb, 61, 60, "↑", FG, 18);
-        fb.rect(90, 42, (w - 102).max(20), 26, BG);
-        ui.text(fb, 100, 60, &self.cwd.to_string_lossy(), FG, w - 120);
+        fb.rect(16, 42, (w - 32).max(20), 26, BG);
+        ui.text(fb, 26, 60, &self.cwd.to_string_lossy(), FG, w - 52);
         fb.rect(0, 77, w, 1, BORDER);
 
         // File list heading.
@@ -262,13 +258,11 @@ impl App {
                 fb.rect(8, y, w - 16, ROW, CURBG);
             }
 
-            let icon_color = if e.is_dir { 0xd69b32 } else { 0x7890aa };
             draw_icon(fb, 19, y + 7, e.is_dir);
             let size = if e.is_dir { String::new() } else { fsops::human(e.size) };
             let size_width = ui.width(&size);
             ui.text(fb, 46, y + 19, &e.name, if e.is_dir { ACCENT } else { FG }, w - 205 - size_width);
             ui.text(fb, w - size_width - 24, y + 19, &size, DIM, size_width + 2);
-            let _ = icon_color;
         }
 
         // Status bar.
