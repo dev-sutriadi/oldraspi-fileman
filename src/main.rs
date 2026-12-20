@@ -292,17 +292,82 @@ fn load_font() -> Font {
     std::process::exit(1);
 }
 
-fn present(conn: &impl Connection, win: u32, gc: u32, fb: &Fb, depth: u8, maxreq: usize) -> Result<(), Box<dyn std::error::Error>> {
-    let rowb = fb.w as usize * 4;
+/// Format piksel server X: dibaca dari pixmap_formats dan visual root, supaya jalan di 16/24/32 bpp.
+#[derive(Clone, Copy)]
+struct Out {
+    depth: u8,
+    bpp: u8,
+    pad: u8,
+    rmask: u32,
+    gmask: u32,
+    bmask: u32,
+    msb_first: bool,
+}
+
+impl Out {
+    fn detect(conn: &impl Connection, sn: usize) -> Out {
+        let setup = conn.setup();
+        let screen = &setup.roots[sn];
+        let depth = screen.root_depth;
+        let (bpp, pad) = setup
+            .pixmap_formats
+            .iter()
+            .find(|f| f.depth == depth)
+            .map(|f| (f.bits_per_pixel, f.scanline_pad))
+            .unwrap_or((32, 32));
+        let vis = screen
+            .allowed_depths
+            .iter()
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.visual_id == screen.root_visual);
+        let (r, g, b) = vis.map(|v| (v.red_mask, v.green_mask, v.blue_mask)).unwrap_or((0xff0000, 0xff00, 0xff));
+        Out { depth, bpp, pad, rmask: r, gmask: g, bmask: b, msb_first: setup.image_byte_order == ImageOrder::MSB_FIRST }
+    }
+    /// Geser/lebar bit sebuah kanal 8-bit ke posisi mask-nya.
+    fn pack(c: u32, mask: u32) -> u32 {
+        if mask == 0 {
+            return 0;
+        }
+        let sh = mask.trailing_zeros();
+        let bits = (mask >> sh).count_ones();
+        ((c >> (8 - bits.min(8))) << sh) & mask
+    }
+    fn row_bytes(&self, w: usize) -> usize {
+        let pad = (self.pad as usize).max(8);
+        (w * self.bpp as usize + pad - 1) / pad * pad / 8
+    }
+    fn convert_row(&self, src: &[u32], out: &mut Vec<u8>) {
+        let start = out.len();
+        for &p in src {
+            let v = Self::pack(p >> 16 & 255, self.rmask) | Self::pack(p >> 8 & 255, self.gmask) | Self::pack(p & 255, self.bmask);
+            match self.bpp {
+                32 => out.extend_from_slice(&if self.msb_first { v.to_be_bytes() } else { v.to_le_bytes() }),
+                24 => {
+                    let b = v.to_le_bytes();
+                    if self.msb_first { out.extend_from_slice(&[b[2], b[1], b[0]]) } else { out.extend_from_slice(&b[..3]) }
+                }
+                _ => {
+                    let h = v as u16;
+                    out.extend_from_slice(&if self.msb_first { h.to_be_bytes() } else { h.to_le_bytes() })
+                }
+            }
+        }
+        out.resize(start + self.row_bytes(src.len()), 0);
+    }
+}
+
+fn present(conn: &impl Connection, win: u32, gc: u32, fb: &Fb, o: Out, maxreq: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let rowb = o.row_bytes(fb.w as usize);
     let rows = ((maxreq.saturating_sub(64)) / rowb).clamp(1, fb.h as usize);
     let mut y = 0usize;
+    let mut data = Vec::with_capacity(rows * rowb);
     while y < fb.h as usize {
         let n = rows.min(fb.h as usize - y);
-        let mut data = Vec::with_capacity(n * rowb);
-        for &p in &fb.px[y * fb.w as usize..(y + n) * fb.w as usize] {
-            data.extend_from_slice(&p.to_le_bytes());
+        data.clear();
+        for r in y..y + n {
+            o.convert_row(&fb.px[r * fb.w as usize..(r + 1) * fb.w as usize], &mut data);
         }
-        conn.put_image(ImageFormat::Z_PIXMAP, win, gc, fb.w as u16, n as u16, 0, y as i16, 0, depth, &data)?;
+        conn.put_image(ImageFormat::Z_PIXMAP, win, gc, fb.w as u16, n as u16, 0, y as i16, 0, o.depth, &data)?;
         y += n;
     }
     conn.flush()?;
@@ -319,7 +384,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (conn, sn) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[sn];
-    let depth = screen.root_depth;
+    let out = Out::detect(&conn, sn);
+    let depth = out.depth;
     let maxreq = conn.maximum_request_bytes();
     let (win, gc) = (conn.generate_id()?, conn.generate_id()?);
     conn.create_window(
@@ -421,6 +487,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         let page = app.visible_rows(h) as i64;
                         match (ks, ctrl, alt) {
+                            (0xff52, _, true) => app.up(),
                             (0xff52, ..) => app.move_cur(-1, h),
                             (0xff54, ..) => app.move_cur(1, h),
                             (0xff55, ..) => app.move_cur(-page, h),
@@ -435,7 +502,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     app.load(None);
                                 }
                             }
-                            (0xff52 | 0xff51, _, true) => app.up(),
                             (0x20, ..) | (0xff63, ..) => {
                                 if !app.sel.remove(&app.cur) {
                                     app.sel.insert(app.cur);
@@ -475,7 +541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ev = conn.poll_for_event()?;
         }
         app.draw(&mut ui, &mut fb);
-        present(&conn, win, gc, &fb, depth, maxreq)?;
+        present(&conn, win, gc, &fb, out, maxreq)?;
     }
     Ok(())
 }
