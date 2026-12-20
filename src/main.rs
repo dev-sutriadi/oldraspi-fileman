@@ -365,7 +365,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     app.prompt = Some((Prompt::Rename(app.cwd.join(&e.name)), e.name.clone()));
                                 }
                             }
-                            (0xffc2, ..) => app.load(None),
+                            // F5: refresh the current directory while keeping the cursor item.
+                            (0xffc2, ..) => {
+                                let selected = app.entries.get(app.cur).map(|e| e.name.clone());
+                                app.load(selected.as_deref());
+                                app.msg = "Direktori diperbarui".into();
+                            }
+                            // Escape: clear multi-selection.
+                            (0xff1b, ..) => {
+                                app.sel.clear();
+                                app.msg = "Pilihan dibersihkan".into();
+                            }
+                            // Ctrl+I: invert the current selection.
+                            (0x69 | 0x49, true, _) => {
+                                app.sel = (0..app.entries.len())
+                                    .filter(|i| !app.sel.contains(i))
+                                    .collect();
+                                app.msg = format!("{} item dipilih", app.sel.len());
+                            }
                             (0x61 | 0x41, true, _) => app.sel = (0..app.entries.len()).collect(),
                             (0x63 | 0x43, true, _) => {
                                 app.clip = Some((app.targets(), false));
