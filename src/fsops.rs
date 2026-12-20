@@ -24,6 +24,12 @@ pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
 
 fn exists(path:&Path)->bool { fs::symlink_metadata(path).is_ok() }
 
+fn absolute_entry(path:&Path)->io::Result<PathBuf> {
+    let parent=path.parent().unwrap_or(Path::new("."));
+    let name=path.file_name().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"path has no filename"))?;
+    Ok(fs::canonicalize(parent)?.join(name))
+}
+
 // Canonicalize the parent, not the final path component: the final component
 // may itself be a symlink and must remain the object being moved or copied.
 fn absolute_entry(path:&Path)->io::Result<PathBuf> {
@@ -93,7 +99,7 @@ pub fn remove_recursive(path:&Path)->io::Result<()> {
 
 /// Copy or move an item into a directory. Existing destination files are preserved.
 pub fn paste(src:&Path,dir:&Path,cut:bool)->io::Result<()> {
-    let src=fs::canonicalize(src)?;
+    let src=absolute_entry(src)?;
     let dir=fs::canonicalize(dir)?;
     if !fs::metadata(&dir)?.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotADirectory,"destination is not a directory"));
@@ -156,7 +162,7 @@ pub fn trash(path:&Path)->io::Result<()> {
         Err(e)=>Err(e),
     };
     if let Err(e)=moved { let _=fs::remove_file(&temp_info); return Err(e); }
-    if let Err(e)=fs::rename(&temp_info,&info_path) {
+    if let Err(_e)=fs::rename(&temp_info,&info_path) {
         // Keep the payload safe if metadata publication fails; attempt to restore it.\n        let _=fs::rename(&destination,&absolute);\n        let _=fs::remove_file(&temp_info); return Err(e);
     }
     Ok(())
