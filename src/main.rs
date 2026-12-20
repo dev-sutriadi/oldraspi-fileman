@@ -110,7 +110,7 @@ impl App {
             self.msg = "Nama tidak valid".into();
             return;
         }
-        if matches!(kind, Prompt::GoTo) {
+        if matches!(&kind, Prompt::GoTo) {
             let target = PathBuf::from(&text);
             let target = if target.is_absolute() { target } else { self.cwd.join(target) };
             match std::fs::canonicalize(&target) {
