@@ -14,6 +14,7 @@ use x11rb::wrapper::ConnectionExt as _;
 enum Prompt {
     Rename(PathBuf),
     NewDir,
+    GoTo,
 }
 
 struct App {
@@ -109,9 +110,28 @@ impl App {
             self.msg = "Nama tidak valid".into();
             return;
         }
+        if matches!(kind, Prompt::GoTo) {
+            let target = PathBuf::from(&text);
+            let target = if target.is_absolute() { target } else { self.cwd.join(target) };
+            match std::fs::canonicalize(&target) {
+                Ok(path) if path.is_dir() => self.go(path, None),
+                Ok(path) if path.is_file() => match filesystem::open(&path) {
+                    Ok(()) => self.msg = format!("Dibuka: {}", path.display()),
+                    Err(e) => self.msg = format!("Gagal membuka: {e}"),
+                },
+                Ok(_) => self.msg = "Lokasi bukan berkas atau folder".into(),
+                Err(e) => self.msg = format!("Lokasi tidak ditemukan: {e}"),
+            }
+            return;
+        }
+        if text.contains('/') {
+            self.msg = "Nama tidak valid".into();
+            return;
+        }
         let r = match kind {
             Prompt::NewDir => std::fs::create_dir(self.cwd.join(&text)),
             Prompt::Rename(p) => std::fs::rename(&p, self.cwd.join(&text)),
+            Prompt::GoTo => unreachable!(),
         };
         match r {
             Ok(()) => {
@@ -184,12 +204,21 @@ impl App {
         fb.rect(0, bottom, w, BOT, BAR);
         fb.rect(0, bottom, w, 1, BORDER);
         let line = if let Some((kind, text)) = &self.prompt {
-            let label = if matches!(kind, Prompt::NewDir) { "New folder" } else { "Rename" };
+            let label = match kind {
+                Prompt::NewDir => "New folder",
+                Prompt::Rename(_) => "Rename",
+                Prompt::GoTo => "Go to",
+            };
             format!("{label}: {text}_")
         } else if !self.msg.is_empty() {
             self.msg.clone()
         } else {
-            format!("{} items  ·  {} selected", self.entries.len(), self.sel.len())
+            if self.sel.is_empty() {
+                format!("{} items", self.entries.len())
+            } else {
+                let bytes: u64 = self.sel.iter().filter_map(|i| self.entries.get(*i)).map(|e| e.size).sum();
+                format!("{} items  ·  {} selected  ·  {}", self.entries.len(), self.sel.len(), filesystem::human(bytes))
+            }
         };
         ui.text(fb, 16, bottom + 21, &line, DIM, w - 32);
     }
@@ -350,6 +379,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             (0x68 | 0x48, true, _) => {
                                 app.hidden = !app.hidden;
                                 app.load(None);
+                            }
+                            (0x6c | 0x4c, true, _) => {
+                                app.prompt = Some((Prompt::GoTo, app.cwd.to_string_lossy().into_owned()));
                             }
                             (0x6e | 0x4e, true, _) => app.prompt = Some((Prompt::NewDir, String::new())),
                             (0x71 | 0x51, true, _) => break 'main,
