@@ -253,7 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     conn.map_window(win)?;
     // Some lightweight window managers do not assign focus immediately on map.
     // Request it explicitly so arrow-key navigation works as soon as the window opens.
-    conn.set_input_focus(InputFocus::PARENT, win, 0)?;
+    conn.set_input_focus(InputFocus::PARENT, win, 0u32)?;
     conn.flush()?;
 
     let (kmin, kmax) = (conn.setup().min_keycode, conn.setup().max_keycode);
