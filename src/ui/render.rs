@@ -1,16 +1,16 @@
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
-use x11rb::connection::{Connection, RequestConnection};
+use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 
-pub(super) struct Fb {
-    pub(super) w: i32,
-    pub(super) h: i32,
-    pub(super) px: Vec<u32>,
+pub(crate) struct Fb {
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) px: Vec<u32>,
 }
 
 impl Fb {
-    pub(super) fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+    pub(crate) fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
         let (x0, x1) = (x.max(0), (x + w).min(self.w));
         let (y0, y1) = (y.max(0), (y + h).min(self.h));
         for yy in y0..y1 {
@@ -18,7 +18,7 @@ impl Fb {
             self.px[r + x0 as usize..r + x1.max(x0) as usize].fill(c);
         }
     }
-    pub(super) fn blend(&mut self, x: i32, y: i32, a: u8, c: u32) {
+    pub(crate) fn blend(&mut self, x: i32, y: i32, a: u8, c: u32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h || a == 0 {
             return;
         }
@@ -32,9 +32,9 @@ impl Fb {
     }
 }
 
-pub(super) struct Ui {
-    pub(super) font: Font,
-    pub(super) cache: HashMap<char, (Metrics, Vec<u8>)>,
+pub(crate) struct Ui {
+    pub(crate) font: Font,
+    pub(crate) cache: HashMap<char, (Metrics, Vec<u8>)>,
 }
 
 impl Ui {
@@ -42,11 +42,11 @@ impl Ui {
         let f = &self.font;
         self.cache.entry(ch).or_insert_with(|| f.rasterize(ch, FONT_PX))
     }
-    pub(super) fn width(&mut self, s: &str) -> i32 {
+    pub(crate) fn width(&mut self, s: &str) -> i32 {
         s.chars().map(|c| self.glyph(c).0.advance_width.round() as i32).sum()
     }
     /// Gambar teks dengan garis dasar `base`, dipotong pada `maxw`. Mengembalikan lebar yang terpakai.
-    pub(super) fn text(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32) -> i32 {
+    pub(crate) fn text(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32) -> i32 {
         let mut pen = 0;
         for ch in s.chars() {
             let (m, bm) = self.glyph(ch).clone_ref();
@@ -76,7 +76,7 @@ impl CloneRef for (Metrics, Vec<u8>) {
     }
 }
 
-pub(super) fn draw_icon(fb: &mut Fb, x: i32, y: i32, dir: bool) {
+pub(crate) fn draw_icon(fb: &mut Fb, x: i32, y: i32, dir: bool) {
     if dir {
         fb.rect(x, y, 7, 3, 0xd8a020);
         fb.rect(x, y + 3, 16, 11, 0xf0c040);
@@ -90,7 +90,7 @@ pub(super) fn draw_icon(fb: &mut Fb, x: i32, y: i32, dir: bool) {
     }
 }
 
-pub(super) fn load_font() -> Font {
+pub(crate) fn load_font() -> Font {
     let paths = [
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -109,8 +109,8 @@ pub(super) fn load_font() -> Font {
 
 /// Format piksel server X: dibaca dari pixmap_formats dan visual root, supaya jalan di 16/24/32 bpp.
 #[derive(Clone, Copy)]
-pub(super) struct Out {
-    pub(super) depth: u8,
+pub(crate) struct Out {
+    pub(crate) depth: u8,
     bpp: u8,
     pad: u8,
     rmask: u32,
@@ -120,7 +120,7 @@ pub(super) struct Out {
 }
 
 impl Out {
-    pub(super) fn detect(conn: &impl Connection, sn: usize) -> Out {
+    pub(crate) fn detect(conn: &impl Connection, sn: usize) -> Out {
         let setup = conn.setup();
         let screen = &setup.roots[sn];
         let depth = screen.root_depth;
@@ -171,7 +171,7 @@ impl Out {
     }
 }
 
-pub(super) fn present(conn: &impl Connection, win: u32, gc: u32, fb: &Fb, o: Out, maxreq: usize) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn present(conn: &impl Connection, win: u32, gc: u32, fb: &Fb, o: Out, maxreq: usize) -> Result<(), Box<dyn std::error::Error>> {
     let rowb = o.row_bytes(fb.w as usize);
     let rows = ((maxreq.saturating_sub(64)) / rowb).clamp(1, fb.h as usize);
     let mut y = 0usize;

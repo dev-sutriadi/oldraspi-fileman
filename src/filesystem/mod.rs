@@ -1,7 +1,4 @@
 //! Filesystem facade. Recursive operations never follow symbolic links.
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 mod listing;
 mod paths;
@@ -10,13 +7,16 @@ mod trash;
 mod util;
 
 pub use listing::{list_dir, Entry};
-pub use operations::{copy_recursive, paste, remove_recursive};
+pub use operations::{copy_recursive, paste};
 pub use trash::trash;
 pub use util::{human, open};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
     use std::time::{SystemTime,UNIX_EPOCH};
     struct Temp(PathBuf);
     impl Temp {

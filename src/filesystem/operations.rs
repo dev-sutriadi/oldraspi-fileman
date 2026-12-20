@@ -1,6 +1,6 @@
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use super::paths::{absolute_entry, destination_inside_source, unique_dest};
 
 pub fn copy_recursive(src:&Path,dst:&Path)->io::Result<()> {
@@ -34,7 +34,7 @@ pub fn copy_recursive(src:&Path,dst:&Path)->io::Result<()> {
     }
 }
 
-pub fn remove_recursive(path:&Path)->io::Result<()> {
+pub(super) fn remove_recursive(path:&Path)->io::Result<()> {
     if fs::symlink_metadata(path)?.file_type().is_dir() { fs::remove_dir_all(path) }
     else { fs::remove_file(path) }
 }
