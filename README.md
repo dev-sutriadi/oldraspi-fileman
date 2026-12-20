@@ -2,7 +2,7 @@
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
-Fitur: jelajah (klik ganda/Enter, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
+Fitur: jelajah (Panah Atas/Bawah untuk memilih, Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
 salin/potong/tempel (Ctrl+C/X/V), hapus ke tempat sampah freedesktop (Del), ganti nama (F2), folder baru (Ctrl+N),
 tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas lewat Ctrl+L, muat ulang direktori (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I), ringkasan ukuran pilihan, buka dengan `xdg-open` (atau `$RFM_OPENER`).
 
