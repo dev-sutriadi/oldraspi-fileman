@@ -44,7 +44,12 @@ fn handler_for(path: &Path) -> io::Result<Handler> {
     let mut sample = [0u8; 4096];
     let n = file.read(&mut sample)?;
     let sample = &sample[..n];
-    if !sample.contains(&0) && std::str::from_utf8(sample).is_ok() {
+    let valid_utf8 = match std::str::from_utf8(sample) {
+        Ok(_) => true,
+        // The sample may end in the middle of a multibyte UTF-8 character.
+        Err(e) => e.error_len().is_none(),
+    };
+    if !sample.contains(&0) && valid_utf8 {
         return Ok(Handler::TextEditor);
     }
     Ok(Handler::DesktopDefault)
