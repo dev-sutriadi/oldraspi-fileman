@@ -1,0 +1,191 @@
+use fontdue::{Font, FontSettings, Metrics};
+use std::collections::HashMap;
+use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::xproto::*;
+
+pub(super) struct Fb {
+    pub(super) w: i32,
+    pub(super) h: i32,
+    pub(super) px: Vec<u32>,
+}
+
+impl Fb {
+    pub(super) fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
+        let (x0, x1) = (x.max(0), (x + w).min(self.w));
+        let (y0, y1) = (y.max(0), (y + h).min(self.h));
+        for yy in y0..y1 {
+            let r = (yy * self.w) as usize;
+            self.px[r + x0 as usize..r + x1.max(x0) as usize].fill(c);
+        }
+    }
+    pub(super) fn blend(&mut self, x: i32, y: i32, a: u8, c: u32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h || a == 0 {
+            return;
+        }
+        let d = &mut self.px[(y * self.w + x) as usize];
+        let a = a as u32;
+        let mix = |s: u32, t: u32| (s * a + t * (255 - a)) / 255;
+        let r = mix(c >> 16 & 255, *d >> 16 & 255);
+        let g = mix(c >> 8 & 255, *d >> 8 & 255);
+        let b = mix(c & 255, *d & 255);
+        *d = r << 16 | g << 8 | b;
+    }
+}
+
+pub(super) struct Ui {
+    pub(super) font: Font,
+    pub(super) cache: HashMap<char, (Metrics, Vec<u8>)>,
+}
+
+impl Ui {
+    fn glyph(&mut self, ch: char) -> &(Metrics, Vec<u8>) {
+        let f = &self.font;
+        self.cache.entry(ch).or_insert_with(|| f.rasterize(ch, FONT_PX))
+    }
+    pub(super) fn width(&mut self, s: &str) -> i32 {
+        s.chars().map(|c| self.glyph(c).0.advance_width.round() as i32).sum()
+    }
+    /// Gambar teks dengan garis dasar `base`, dipotong pada `maxw`. Mengembalikan lebar yang terpakai.
+    pub(super) fn text(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32) -> i32 {
+        let mut pen = 0;
+        for ch in s.chars() {
+            let (m, bm) = self.glyph(ch).clone_ref();
+            let adv = m.advance_width.round() as i32;
+            if pen + adv > maxw {
+                break;
+            }
+            let gx = x + pen + m.xmin;
+            let gy = base - m.height as i32 - m.ymin;
+            for row in 0..m.height {
+                for col in 0..m.width {
+                    fb.blend(gx + col as i32, gy + row as i32, bm[row * m.width + col], c);
+                }
+            }
+            pen += adv;
+        }
+        pen
+    }
+}
+
+trait CloneRef {
+    fn clone_ref(&self) -> (Metrics, &[u8]);
+}
+impl CloneRef for (Metrics, Vec<u8>) {
+    fn clone_ref(&self) -> (Metrics, &[u8]) {
+        (self.0, &self.1)
+    }
+}
+
+pub(super) fn draw_icon(fb: &mut Fb, x: i32, y: i32, dir: bool) {
+    if dir {
+        fb.rect(x, y, 7, 3, 0xd8a020);
+        fb.rect(x, y + 3, 16, 11, 0xf0c040);
+        fb.rect(x, y + 5, 16, 1, 0xd8a020);
+    } else {
+        fb.rect(x + 2, y, 11, 14, 0x808080);
+        fb.rect(x + 3, y + 1, 9, 12, 0xffffff);
+        fb.rect(x + 5, y + 4, 5, 1, 0xb0b0b0);
+        fb.rect(x + 5, y + 7, 5, 1, 0xb0b0b0);
+        fb.rect(x + 5, y + 10, 5, 1, 0xb0b0b0);
+    }
+}
+
+pub(super) fn load_font() -> Font {
+    let paths = [
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    ];
+    for p in paths {
+        if let Ok(b) = std::fs::read(p) {
+            if let Ok(f) = Font::from_bytes(b, FontSettings::default()) {
+                return f;
+            }
+        }
+    }
+    eprintln!("rfm: font DejaVu Sans tidak ditemukan");
+    std::process::exit(1);
+}
+
+/// Format piksel server X: dibaca dari pixmap_formats dan visual root, supaya jalan di 16/24/32 bpp.
+#[derive(Clone, Copy)]
+pub(super) struct Out {
+    pub(super) depth: u8,
+    bpp: u8,
+    pad: u8,
+    rmask: u32,
+    gmask: u32,
+    bmask: u32,
+    msb_first: bool,
+}
+
+impl Out {
+    pub(super) fn detect(conn: &impl Connection, sn: usize) -> Out {
+        let setup = conn.setup();
+        let screen = &setup.roots[sn];
+        let depth = screen.root_depth;
+        let (bpp, pad) = setup
+            .pixmap_formats
+            .iter()
+            .find(|f| f.depth == depth)
+            .map(|f| (f.bits_per_pixel, f.scanline_pad))
+            .unwrap_or((32, 32));
+        let vis = screen
+            .allowed_depths
+            .iter()
+            .flat_map(|d| d.visuals.iter())
+            .find(|v| v.visual_id == screen.root_visual);
+        let (r, g, b) = vis.map(|v| (v.red_mask, v.green_mask, v.blue_mask)).unwrap_or((0xff0000, 0xff00, 0xff));
+        Out { depth, bpp, pad, rmask: r, gmask: g, bmask: b, msb_first: setup.image_byte_order == ImageOrder::MSB_FIRST }
+    }
+    /// Geser/lebar bit sebuah kanal 8-bit ke posisi mask-nya.
+    fn pack(c: u32, mask: u32) -> u32 {
+        if mask == 0 {
+            return 0;
+        }
+        let sh = mask.trailing_zeros();
+        let bits = (mask >> sh).count_ones();
+        ((c >> (8 - bits.min(8))) << sh) & mask
+    }
+    fn row_bytes(&self, w: usize) -> usize {
+        let pad = (self.pad as usize).max(8);
+        (w * self.bpp as usize + pad - 1) / pad * pad / 8
+    }
+    fn convert_row(&self, src: &[u32], out: &mut Vec<u8>) {
+        let start = out.len();
+        for &p in src {
+            let v = Self::pack(p >> 16 & 255, self.rmask) | Self::pack(p >> 8 & 255, self.gmask) | Self::pack(p & 255, self.bmask);
+            match self.bpp {
+                32 => out.extend_from_slice(&if self.msb_first { v.to_be_bytes() } else { v.to_le_bytes() }),
+                24 => {
+                    let b = v.to_le_bytes();
+                    if self.msb_first { out.extend_from_slice(&[b[2], b[1], b[0]]) } else { out.extend_from_slice(&b[..3]) }
+                }
+                _ => {
+                    let h = v as u16;
+                    out.extend_from_slice(&if self.msb_first { h.to_be_bytes() } else { h.to_le_bytes() })
+                }
+            }
+        }
+        out.resize(start + self.row_bytes(src.len()), 0);
+    }
+}
+
+pub(super) fn present(conn: &impl Connection, win: u32, gc: u32, fb: &Fb, o: Out, maxreq: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let rowb = o.row_bytes(fb.w as usize);
+    let rows = ((maxreq.saturating_sub(64)) / rowb).clamp(1, fb.h as usize);
+    let mut y = 0usize;
+    let mut data = Vec::with_capacity(rows * rowb);
+    while y < fb.h as usize {
+        let n = rows.min(fb.h as usize - y);
+        data.clear();
+        for r in y..y + n {
+            o.convert_row(&fb.px[r * fb.w as usize..(r + 1) * fb.w as usize], &mut data);
+        }
+        conn.put_image(ImageFormat::Z_PIXMAP, win, gc, fb.w as u16, n as u16, 0, y as i16, 0, o.depth, &data)?;
+        y += n;
+    }
+    conn.flush()?;
+    Ok(())
+}
+
