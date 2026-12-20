@@ -78,16 +78,57 @@ impl CloneRef for (Metrics, Vec<u8>) {
 }
 
 pub(crate) fn draw_icon(fb: &mut Fb, x: i32, y: i32, dir: bool) {
-    if dir {
-        fb.rect(x, y, 7, 3, 0xd8a020);
-        fb.rect(x, y + 3, 16, 11, 0xf0c040);
-        fb.rect(x, y + 5, 16, 1, 0xd8a020);
-    } else {
-        fb.rect(x + 2, y, 11, 14, 0x808080);
-        fb.rect(x + 3, y + 1, 9, 12, 0xffffff);
-        fb.rect(x + 5, y + 4, 5, 1, 0xb0b0b0);
-        fb.rect(x + 5, y + 7, 5, 1, 0xb0b0b0);
-        fb.rect(x + 5, y + 10, 5, 1, 0xb0b0b0);
+    // Tiny 16x16 pixel-art glyphs: no PNG, SVG, image decoder, or extra assets.
+    // Inspired by classic desktop file-manager icons.
+    const FOLDER: [&str; 16] = [
+        "                ",
+        "                ",
+        "  ########      ",
+        " #++++++++##### ",
+        " #++++++++++++# ",
+        " ################",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " #:::::::::::::#",
+        " ###############",
+        "                ",
+        "                ",
+    ];
+    const FILE: [&str; 16] = [
+        "     ########## ",
+        "     #++++++++# ",
+        "     #++++++++# ",
+        "     #+++++#### ",
+        "     #+++##:::  ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #+++#::::# ",
+        "     #++++++++# ",
+        "     ########## ",
+        "                ",
+    ];
+    let rows = if dir { &FOLDER } else { &FILE };
+    for (dy, row) in rows.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            let color = match ch {
+                b'#' => 0x66502b,
+                b'+' if dir => 0xf4c65e,
+                b'+' => 0xffffff,
+                b':' if dir => 0xe3a82f,
+                b':' => 0x9aa7b5,
+                _ => continue,
+            };
+            fb.rect(x + dx as i32, y + dy as i32, 1, 1, color);
+        }
     }
 }
 
