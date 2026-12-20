@@ -2,7 +2,7 @@ mod render;
 pub(crate) use render::{draw_icon, load_font, present, Fb, Out, Ui};
 
 pub(crate) const ROW: i32 = 28;
-pub(crate) const TOP: i32 = 104;
+pub(crate) const TOP: i32 = 138;
 pub(crate) const BOT: i32 = 32;
 pub(crate) const FONT_PX: f32 = 13.0;
 
