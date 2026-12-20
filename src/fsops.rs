@@ -24,6 +24,14 @@ pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
 
 fn exists(path:&Path)->bool { fs::symlink_metadata(path).is_ok() }
 
+// Canonicalize the parent, not the final path component: the final component
+// may itself be a symlink and must remain the object being moved or copied.
+fn absolute_entry(path:&Path)->io::Result<PathBuf> {
+    let parent=path.parent().unwrap_or(Path::new("."));
+    let name=path.file_name().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"path has no filename"))?;
+    Ok(fs::canonicalize(parent)?.join(name))
+}
+
 fn unique_dest(dir:&Path,name:&std::ffi::OsStr)->PathBuf {
     let original=dir.join(name);
     if !exists(&original) { return original; }
@@ -133,7 +141,7 @@ fn now_iso()->String {
 }
 
 pub fn trash(path:&Path)->io::Result<()> {
-    let absolute=fs::canonicalize(path)?;
+    let absolute=absolute_entry(path)?;
     let name=absolute.file_name().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"cannot trash filesystem root"))?;
     let root=trash_dir(); let files=root.join("files"); let info=root.join("info");
     fs::create_dir_all(&files)?; fs::create_dir_all(&info)?;
@@ -149,7 +157,7 @@ pub fn trash(path:&Path)->io::Result<()> {
     };
     if let Err(e)=moved { let _=fs::remove_file(&temp_info); return Err(e); }
     if let Err(e)=fs::rename(&temp_info,&info_path) {
-        let _=remove_recursive(&destination); let _=fs::remove_file(&temp_info); return Err(e);
+        // Keep the payload safe if metadata publication fails; attempt to restore it.\n        let _=fs::rename(&destination,&absolute);\n        let _=fs::remove_file(&temp_info); return Err(e);
     }
     Ok(())
 }
@@ -212,6 +220,17 @@ mod tests {
         symlink("target",t.0.join("link")).unwrap();
         copy_recursive(&t.0.join("link"),&t.0.join("link-copy")).unwrap();
         assert!(fs::symlink_metadata(t.0.join("link-copy")).unwrap().file_type().is_symlink());
+    }
+    #[cfg(unix)] #[test] fn paste_moves_symlink_without_moving_its_target() {
+        use std::os::unix::fs::symlink;
+        let t=Temp::new(); let target=t.0.join("target"); let source=t.0.join("source");
+        let destination=t.0.join("destination");
+        fs::write(&target,b"keep").unwrap(); fs::create_dir(&source).unwrap(); fs::create_dir(&destination).unwrap();
+        symlink(&target,source.join("link")).unwrap();
+        paste(&source.join("link"),&destination,true).unwrap();
+        assert!(fs::symlink_metadata(destination.join("link")).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(),b"keep");
+        assert!(!source.join("link").exists());
     }
     #[test] fn human_size_uses_binary_units() {
         assert_eq!(human(512),"512 B"); assert_eq!(human(1024),"1.0 KiB");
