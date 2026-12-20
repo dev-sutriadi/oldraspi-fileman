@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=rfm
+Comment=Pengelola berkas ringan
+Exec=rfm %f
+Icon=system-file-manager
+Categories=System;FileManager;
+MimeType=inode/directory;
