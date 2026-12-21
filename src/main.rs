@@ -16,6 +16,7 @@ enum Prompt {
     NewDir,
     NewFile,
     GoTo,
+    TarArchive(Vec<PathBuf>),
 }
 
 struct App {
@@ -107,6 +108,24 @@ impl App {
     fn finish_prompt(&mut self) {
         let Some((kind, text)) = self.prompt.take() else { return };
         let text = text.trim().to_string();
+        let kind = match kind {
+            Prompt::TarArchive(entries) => {
+                if text.is_empty() || text.contains('/') {
+                    self.msg = "Nama arsip tidak valid".into();
+                    return;
+                }
+                match filesystem::create_tar(&entries, &self.cwd, &text) {
+                    Ok(path) => {
+                        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        self.load(Some(&name));
+                        self.msg = format!("Arsip TAR dibuat: {name}");
+                    }
+                    Err(e) => self.msg = format!("Gagal membuat TAR: {e}"),
+                }
+                return;
+            }
+            other => other,
+        };
         if text.is_empty() || text.contains('/') {
             self.msg = "Nama tidak valid".into();
             return;
@@ -228,6 +247,7 @@ impl App {
                 Prompt::NewFile => "New file",
                 Prompt::Rename(_) => "Rename",
                 Prompt::GoTo => "Go to",
+                Prompt::TarArchive(_) => "Create TAR",
             };
             format!("{label}: {text}_")
         } else if !self.msg.is_empty() {
@@ -448,6 +468,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             (0x6e | 0x4e, true, _) if shift => app.prompt = Some((Prompt::NewFile, String::new())),
                             (0x6e | 0x4e, true, _) => app.prompt = Some((Prompt::NewDir, String::new())),
+                            (0x74 | 0x54, true, _) => {
+                                let targets = app.targets();
+                                if !targets.is_empty() {
+                                    app.prompt = Some((Prompt::TarArchive(targets), "archive.tar".into()));
+                                }
+                            }
                             (0x71 | 0x51, true, _) => break 'main,
                             _ => {}
                         }
