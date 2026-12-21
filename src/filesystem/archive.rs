@@ -9,7 +9,7 @@ pub fn create_tar(entries: &[PathBuf], directory: &Path, name: &str) -> io::Resu
     if entries.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "no entries selected"));
     }
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\0') {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid archive name"));
     }
 
