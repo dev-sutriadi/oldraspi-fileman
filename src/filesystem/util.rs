@@ -6,11 +6,13 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Handler {
     TextEditor,
+    PictureViewer,
     DesktopDefault,
 }
 
 fn handler_for(path: &Path) -> io::Result<Handler> {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+
     let text_extensions = [
         "txt", "text", "md", "markdown", "rst", "log", "conf", "cfg", "ini", "toml",
         "yaml", "yml", "json", "jsonc", "xml", "html", "htm", "css", "scss", "sass",
@@ -19,7 +21,7 @@ fn handler_for(path: &Path) -> io::Result<Handler> {
         "zsh", "fish", "php", "phtml", "sql", "go", "java", "kt", "kts", "lua",
         "rb", "pl", "pm", "perl", "swift", "scala", "sc", "cs", "fs", "fsx",
         "vb", "dart", "ex", "exs", "erl", "hrl", "hs", "lhs", "elm", "clj",
-        "cljs", "cljc", "edn", "lisp", "lsp", "scm", "r", "R", "jl", "vim",
+        "cljs", "cljc", "edn", "lisp", "lsp", "scm", "r", "jl", "vim",
         "el", "tex", "bib", "diff", "patch", "make", "mk", "cmake", "service",
         "desktop", "rules", "properties", "env", "gitignore", "gitattributes",
         "editorconfig", "dockerfile", "containerfile",
@@ -28,12 +30,17 @@ fn handler_for(path: &Path) -> io::Result<Handler> {
         return Ok(Handler::TextEditor);
     }
 
+    // Supported by oldraspi-picture-viewer (JPEG, PNG, BMP and GIF).
+    if ["jpg", "jpeg", "png", "bmp", "gif"].contains(&ext.as_str()) {
+        return Ok(Handler::PictureViewer);
+    }
+
     // Common text files without a useful extension.
     if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-        if ["Makefile", "GNUmakefile", "Dockerfile", "Containerfile", " justfile",
-            "PKGBUILD", " meson.build", "CMakeLists.txt", "Kconfig", "LICENSE",
+        if ["Makefile", "GNUmakefile", "Dockerfile", "Containerfile", "justfile",
+            "PKGBUILD", "meson.build", "CMakeLists.txt", "Kconfig", "LICENSE",
             "COPYING", "NOTICE", "README", "CHANGELOG", "AUTHORS"]
-            .iter().any(|n| name.eq_ignore_ascii_case(n.trim())) {
+            .iter().any(|n| name.eq_ignore_ascii_case(n)) {
             return Ok(Handler::TextEditor);
         }
     }
@@ -68,18 +75,33 @@ fn spawn_detached(program: &str, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn open_with_desktop_default(path: &Path) -> io::Result<()> {
+    let opener = std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into());
+    spawn_detached(&opener, path)
+}
+
 /// Open files through the project's application associations.
-/// Text and source files are sent directly to rpad; other formats use xdg-open.
+/// Text goes to rpad, supported images to the project picture viewer,
+/// and other formats to the desktop default application.
 pub fn open(path: &Path) -> io::Result<()> {
     match handler_for(path)? {
         Handler::TextEditor => {
             let editor = std::env::var("RFM_TEXT_EDITOR").unwrap_or_else(|_| "rpad".into());
             spawn_detached(&editor, path)
         }
-        Handler::DesktopDefault => {
-            let opener = std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into());
-            spawn_detached(&opener, path)
+        Handler::PictureViewer => {
+            let viewer = std::env::var("RFM_IMAGE_VIEWER")
+                .unwrap_or_else(|_| "oldraspi-picture-viewer".into());
+            match spawn_detached(&viewer, path) {
+                Ok(()) => Ok(()),
+                // Keep image opening usable before the project viewer is installed.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    open_with_desktop_default(path)
+                }
+                Err(error) => Err(error),
+            }
         }
+        Handler::DesktopDefault => open_with_desktop_default(path),
     }
 }
 
@@ -104,10 +126,22 @@ mod tests {
     }
 
     #[test]
-    fn binary_extensions_use_desktop_default() {
+    fn supported_image_extensions_use_picture_viewer() {
+        let root = std::env::temp_dir().join(format!("rfm-image-ext-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["photo.jpg", "photo.jpeg", "photo.png", "photo.bmp", "photo.gif"] {
+            let path = root.join(name);
+            std::fs::write(&path, b"image-data").unwrap();
+            assert_eq!(handler_for(&path).unwrap(), Handler::PictureViewer, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unsupported_binary_extensions_use_desktop_default() {
         let root = std::env::temp_dir().join(format!("rfm-binary-ext-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        for name in ["photo.png", "archive.tar", "movie.mp4", "document.pdf"] {
+        for name in ["archive.tar", "movie.mp4", "document.pdf", "photo.webp"] {
             let path = root.join(name);
             std::fs::write(&path, b"\0binary").unwrap();
             assert_eq!(handler_for(&path).unwrap(), Handler::DesktopDefault, "{name}");
