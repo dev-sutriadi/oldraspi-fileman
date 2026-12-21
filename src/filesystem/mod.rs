@@ -1,11 +1,13 @@
 //! Filesystem facade. Recursive operations never follow symbolic links.
 
+mod archive;
 mod listing;
 mod paths;
 mod operations;
 mod trash;
 mod util;
 
+pub use archive::create_tar;
 pub use listing::{list_dir, Entry};
 pub use operations::{copy_recursive, paste};
 pub use trash::trash;
