@@ -8,7 +8,7 @@ tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas lewat Ctrl+L, muat ulang
 
 ## Pembukaan berkas
 
-RFM memakai asosiasi internal agar aplikasi dalam proyek OldRaspi dapat digunakan langsung:
+RFM dapat membuat arsip TAR tanpa pustaka Rust tambahan: pilih satu atau beberapa berkas/folder, tekan Ctrl+T, lalu tentukan nama arsip. RFM memanggil perintah sistem `tar` (BusyBox atau GNU tar); arsip dibuat di direktori aktif dan tidak menimpa berkas yang sudah ada.\n\nRFM memakai asosiasi internal agar aplikasi dalam proyek OldRaspi dapat digunakan langsung:
 
 | Jenis berkas | Aplikasi |
 |---|---|
