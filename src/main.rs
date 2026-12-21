@@ -152,7 +152,7 @@ impl App {
             Prompt::NewDir => std::fs::create_dir(self.cwd.join(&text)),
             Prompt::NewFile => std::fs::OpenOptions::new().write(true).create_new(true).open(self.cwd.join(&text)).map(|_| ()),
             Prompt::Rename(p) => std::fs::rename(&p, self.cwd.join(&text)),
-            Prompt::GoTo => unreachable!(),
+            Prompt::GoTo | Prompt::TarArchive(_) => unreachable!(),
         };
         match r {
             Ok(()) => {
