@@ -3,17 +3,19 @@
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
 Toolbar: Back, Up, Refresh, New folder, New file. Fitur: jelajah (Panah Atas/Bawah untuk memilih, Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
-salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR dari pilihan (Ctrl+T), hapus ke tempat sampah freedesktop (Del), ganti nama (F2), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N),
+salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ dari pilihan (Ctrl+T; nama berakhiran `.tar` atau `.tar.gz`), hapus ke tempat sampah freedesktop (Del), hapus permanen dengan konfirmasi (Shift+Delete), ganti nama (F2), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N),
 tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas lewat Ctrl+L, muat ulang direktori (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I), ringkasan ukuran pilihan.
 
 ## Pembukaan berkas
 
-RFM dapat membuat arsip TAR tanpa pustaka Rust tambahan: pilih satu atau beberapa berkas/folder, tekan Ctrl+T, lalu tentukan nama arsip. RFM memanggil perintah sistem `tar` (BusyBox atau GNU tar); arsip dibuat di direktori aktif dan tidak menimpa berkas yang sudah ada.\n\nRFM memakai asosiasi internal agar aplikasi dalam proyek OldRaspi dapat digunakan langsung:
+RFM dapat membuat arsip TAR dan TAR.GZ tanpa pustaka Rust tambahan: pilih satu atau beberapa berkas/folder, tekan Ctrl+T, lalu masukkan nama dengan akhiran `.tar` atau `.tar.gz`. RFM memanggil perintah sistem `tar` (BusyBox atau GNU tar); arsip dibuat di direktori aktif dan tidak menimpa berkas yang sudah ada.
+
+RFM memakai asosiasi internal agar aplikasi dalam proyek OldRaspi dapat digunakan langsung:
 
 | Jenis berkas | Aplikasi |
 |---|---|
 | Teks, konfigurasi, dan source code | `rpad` |
-| JPEG, PNG, BMP, GIF | `oldraspi-picture-viewer` |
+| JPEG, PNG, BMP, GIF | `rpv` |
 | PDF, arsip, audio/video, dan format lain | `xdg-open` |
 
 Jika Picture Viewer belum terpasang, RFM otomatis mencoba `xdg-open` untuk gambar. Editor teks diarahkan langsung ke `rpad`; pasang editor tersebut agar pembukaan teks berfungsi.
