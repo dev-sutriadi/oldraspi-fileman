@@ -132,7 +132,7 @@ impl App {
                     Ok(path) => {
                         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         self.load(Some(&name));
-                        self.msg = format!("Arsip TAR dibuat: {name}");
+                        self.msg = format!("Arsip dibuat: {name}");
                     }
                     Err(e) => self.msg = format!("Gagal membuat arsip: {e}"),
                 }
@@ -216,7 +216,7 @@ impl App {
         fb.rect(0, 111, w, 1, BORDER);
         let tools = [
             (12, 58, "Back"), (76, 58, "Up"), (140, 72, "Refresh"),
-            (220, 104, "New folder"), (332, 96, "New file"),
+            (220, 104, "New folder"), (332, 96, "New file"), (436, 86, "Archive"),
         ];
         for (x, bw, label) in tools {
             fb.rect(x, 83, bw, 24, BAR);
@@ -276,6 +276,30 @@ impl App {
             }
         };
         ui.text(fb, 16, bottom + 21, &line, DIM, w - 32);
+
+        // Explicit centered dialogs for archive creation and permanent deletion.
+        if let Some((kind, value)) = &self.prompt {
+            if matches!(kind, Prompt::TarArchive(_) | Prompt::ConfirmDelete(_)) {
+                let mw = (w - 48).min(440).max(280);
+                let mh = if matches!(kind, Prompt::ConfirmDelete(_)) { 142 } else { 158 };
+                let x = (w - mw) / 2;
+                let y = (fb.h - mh) / 2;
+                fb.rect(x - 2, y - 2, mw + 4, mh + 4, BORDER);
+                fb.rect(x, y, mw, mh, BAR);
+                fb.rect(x, y, mw, 30, ACCENT);
+                let title = if matches!(kind, Prompt::TarArchive(_)) { "Create archive" } else { "Permanent deletion" };
+                ui.text(fb, x + 14, y + 20, title, BAR, mw - 28);
+                if matches!(kind, Prompt::TarArchive(_)) {
+                    ui.text(fb, x + 16, y + 54, "Nama arsip:", FG, mw - 32);
+                    fb.rect(x + 14, y + 64, mw - 28, 30, BG);
+                    ui.text(fb, x + 22, y + 84, &format!("{value}_"), FG, mw - 44);
+                    ui.text(fb, x + 16, y + 122, "Akhiran .tar atau .tar.gz  |  Enter: buat  Esc: batal", DIM, mw - 32);
+                } else if let Prompt::ConfirmDelete(paths) = kind {
+                    ui.text(fb, x + 16, y + 58, &format!("Hapus permanen {} item?", paths.len()), FG, mw - 32);
+                    ui.text(fb, x + 16, y + 94, "Y: Hapus permanen     N / Esc: Batal", DIM, mw - 32);
+                }
+            }
+        }
     }
 }
 
@@ -364,6 +388,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                     220..=324 => app.prompt = Some((Prompt::NewDir, String::new())),
                                     332..=428 => app.prompt = Some((Prompt::NewFile, String::new())),
+                                    436..=522 => {
+                                        let targets = app.targets();
+                                        if !targets.is_empty() {
+                                            app.prompt = Some((Prompt::TarArchive(targets), "archive.tar.gz".into()));
+                                        }
+                                    }
                                     _ => {}
                                 }
                                 last_click = (0, usize::MAX);
