@@ -1,41 +1,57 @@
 name: armv6
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/architecture-v2]
     tags: ['v*']
   pull_request:
+    branches: [main, refactor/architecture-v2]
 permissions:
   contents: write
 jobs:
-  build:
+  checks:
+    name: Filesystem tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf qemu-user
+      - run: cargo test --locked
+  build:
+    name: Static ARMv6 hard-float build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf
       - run: rustup target add arm-unknown-linux-musleabihf
       - name: Build ARMv6
         env:
           CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER: arm-linux-gnueabihf-gcc
           CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS: -C target-cpu=arm1176jzf-s -C target-feature=+crt-static -C link-self-contained=yes -C link-arg=-march=armv6 -C link-arg=-marm -C link-arg=-mfpu=vfp -C link-arg=-mfloat-abi=hard
         run: cargo build --locked --release --target arm-unknown-linux-musleabihf
-      - name: Verifikasi ARMv6
+      - name: Verify ARMv6 and static executable
         run: |
+          file target/arm-unknown-linux-musleabihf/release/rfm
           arm-linux-gnueabihf-readelf -A target/arm-unknown-linux-musleabihf/release/rfm | grep 'Tag_CPU_arch: v6'
-      - name: Siapkan berkas rilis
+          if arm-linux-gnueabihf-readelf -l target/arm-unknown-linux-musleabihf/release/rfm | grep -q INTERP; then exit 1; fi
+      - name: Package and upload artifact
         run: |
-          mkdir dist
+          mkdir -p dist
           cp target/arm-unknown-linux-musleabihf/release/rfm dist/rfm-armv6-musl
           cp rfm.desktop dist/
-          cd dist && sha256sum * > SHA256SUMS
-      # Tanpa artefak Actions: hasil build hanya diunduh dari halaman Releases.
-      - name: Rilis (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
-      - name: Rilis nightly (main)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        env: { GH_TOKEN: '${{ github.token }}' }
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rfm-armv6-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish branch preview release
+        if: github.ref == 'refs/heads/refactor/architecture-v2'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
-            --title "nightly" --notes "Build otomatis dari main ($GITHUB_SHA)"
+          TAG="v0.1.0-preview.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --prerelease --generate-notes
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
