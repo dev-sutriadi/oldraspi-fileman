@@ -2,7 +2,7 @@
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
-Toolbar: Back, Up, Refresh, New folder, New file. Fitur: jelajah (Panah Atas/Bawah untuk memilih, Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
+Toolbar: Back, Up, Refresh, New folder, New file, Archive. Fitur: jelajah (Panah Atas/Bawah untuk memilih, Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
 salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ dari pilihan (Ctrl+T; nama berakhiran `.tar` atau `.tar.gz`), hapus ke tempat sampah freedesktop (Del), hapus permanen dengan konfirmasi (Shift+Delete), ganti nama (F2), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N),
 tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas lewat Ctrl+L, muat ulang direktori (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I), ringkasan ukuran pilihan.
 
@@ -21,11 +21,11 @@ RFM memakai asosiasi internal agar aplikasi dalam proyek OldRaspi dapat digunaka
 Jika Picture Viewer belum terpasang, RFM otomatis mencoba `xdg-open` untuk gambar. Editor teks diarahkan langsung ke `rpad`; pasang editor tersebut agar pembukaan teks berfungsi.
 
 Perintah aplikasi dapat diganti melalui environment:
-- `RFM_TEXT_EDITOR` — default `rpad`
-- `RFM_IMAGE_VIEWER` — default `oldraspi-picture-viewer`
+- `(editor teks ditetapkan langsung ke `rpad`; tidak memakai asosiasi MIME desktop)` — default `rpad`
+- `RFM_IMAGE_VIEWER` — default `rpv`
 - `RFM_OPENER` — default `xdg-open`
 
-Contoh: `RFM_IMAGE_VIEWER=/usr/local/bin/oldraspi-picture-viewer rfm`.
+Contoh: `RFM_IMAGE_VIEWER=/usr/local/bin/rpv rfm`.
 
 ## Instalasi (Raspberry Pi OS / Alpine di Pi 1)
 
