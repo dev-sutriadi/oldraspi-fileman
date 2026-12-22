@@ -7,9 +7,9 @@ mod operations;
 mod trash;
 mod util;
 
-pub use archive::create_tar;
+pub use archive::{create_archive, create_tar};
 pub use listing::{list_dir, Entry};
-pub use operations::{copy_recursive, paste};
+pub use operations::{copy_recursive, paste, remove_permanently};
 pub use trash::trash;
 pub use util::{human, open};
 
