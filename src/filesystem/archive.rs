@@ -97,6 +97,16 @@ mod tests {
     }
 
     #[test]
+    fn creates_gzip_compressed_tar_archive() {
+        let t = Temp::new();
+        std::fs::write(t.0.join("hello.txt"), b"hello").unwrap();
+        let archive = create_archive(&[t.0.join("hello.txt")], &t.0, "backup.tar.gz").unwrap();
+        let listing = Command::new("tar").arg("-tzf").arg(archive).output().unwrap();
+        assert!(listing.status.success());
+        assert!(String::from_utf8_lossy(&listing.stdout).contains("hello.txt"));
+    }
+
+    #[test]
     fn refuses_to_overwrite_existing_archive() {
         let t = Temp::new();
         std::fs::write(t.0.join("existing.tar"), b"keep").unwrap();
