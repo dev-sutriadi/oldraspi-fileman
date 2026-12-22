@@ -17,6 +17,7 @@ enum Prompt {
     NewFile,
     GoTo,
     TarArchive(Vec<PathBuf>),
+    ConfirmDelete(Vec<PathBuf>),
 }
 
 struct App {
@@ -91,6 +92,19 @@ impl App {
             None => format!("{ok} item dipindah ke tempat sampah"),
         };
     }
+    fn do_permanent_delete(&mut self, paths: Vec<PathBuf>) {
+        let mut ok = 0usize;
+        let mut errors = Vec::new();
+        for path in paths {
+            match filesystem::remove_permanently(&path) {
+                Ok(()) => ok += 1,
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        self.load(None);
+        self.msg = if errors.is_empty() { format!("{ok} item dihapus permanen") }
+            else { format!("{ok} item dihapus; gagal: {}", errors.join("; ")) };
+    }
     fn do_paste(&mut self) {
         let Some((items, cut)) = self.clip.clone() else { return };
         let mut err = None;
@@ -114,13 +128,13 @@ impl App {
                     self.msg = "Nama arsip tidak valid".into();
                     return;
                 }
-                match filesystem::create_tar(&entries, &self.cwd, &text) {
+                match filesystem::create_archive(&entries, &self.cwd, &text) {
                     Ok(path) => {
                         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         self.load(Some(&name));
                         self.msg = format!("Arsip TAR dibuat: {name}");
                     }
-                    Err(e) => self.msg = format!("Gagal membuat TAR: {e}"),
+                    Err(e) => self.msg = format!("Gagal membuat arsip: {e}"),
                 }
                 return;
             }
@@ -247,7 +261,8 @@ impl App {
                 Prompt::NewFile => "New file",
                 Prompt::Rename(_) => "Rename",
                 Prompt::GoTo => "Go to",
-                Prompt::TarArchive(_) => "Create TAR",
+                Prompt::TarArchive(_) => "Create archive (.tar/.tar.gz)",
+                Prompt::ConfirmDelete(_) => "Confirm permanent deletion",
             };
             format!("{label}: {text}_")
         } else if !self.msg.is_empty() {
@@ -385,7 +400,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let ks = keysym(k.detail, shift);
                     let h = fb.h;
                     if app.prompt.is_some() {
-                        match ks {
+                        if let Some((Prompt::ConfirmDelete(_), _)) = app.prompt.as_ref() {
+                            match ks {
+                                0x79 | 0x59 => if let Some((Prompt::ConfirmDelete(paths), _)) = app.prompt.take() { app.do_permanent_delete(paths); },
+                                0x6e | 0x4e | 0xff1b => { app.prompt = None; app.msg = "Penghapusan permanen dibatalkan".into(); },
+                                _ => {}
+                            }
+                        } else { match ks {
                             0xff0d => app.finish_prompt(),
                             0xff1b => app.prompt = None,
                             0xff08 => {
@@ -399,7 +420,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                             _ => {}
-                        }
+                        }}
                     } else {
                         let page = app.visible_rows(h) as i64;
                         match (ks, ctrl, alt) {
@@ -425,6 +446,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.move_cur(1, h);
                             }
                             (0xff, ..) => {}
+                            (0xffff, ..) if shift => {
+                                let targets = app.targets();
+                                if !targets.is_empty() { app.prompt = Some((Prompt::ConfirmDelete(targets), String::new())); }
+                            }
                             (0xffff, ..) => app.do_trash(),
                             (0xffbf, ..) => {
                                 if let Some(e) = app.entries.get(app.cur) {
@@ -471,7 +496,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             (0x74 | 0x54, true, _) => {
                                 let targets = app.targets();
                                 if !targets.is_empty() {
-                                    app.prompt = Some((Prompt::TarArchive(targets), "archive.tar".into()));
+                                    app.prompt = Some((Prompt::TarArchive(targets), "archive.tar.gz".into()));
                                 }
                             }
                             (0x71 | 0x51, true, _) => break 'main,
