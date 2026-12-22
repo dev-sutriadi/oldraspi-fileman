@@ -4,7 +4,8 @@ Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat
 
 Fitur: jelajah (klik ganda/Enter, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
 salin/potong/tempel (Ctrl+C/X/V), hapus ke tempat sampah freedesktop (Del), ganti nama (F2), folder baru (Ctrl+N),
-tampilkan tersembunyi (Ctrl+H), buka dengan `xdg-open` (atau `$RFM_OPENER`).
+tampilkan tersembunyi (Ctrl+H), buka gambar JPEG/PNG/BMP/GIF dengan `rpv` sebagai penampil default, dan jenis berkas lain dengan `xdg-open`.
+Jika `rpv` belum tersedia, RFM kembali menggunakan `xdg-open`. Perintah dapat diubah melalui `RFM_IMAGE_VIEWER` dan `RFM_OPENER`.
 
 ## Instalasi (Raspberry Pi OS / Alpine di Pi 1)
 
