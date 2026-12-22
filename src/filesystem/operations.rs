@@ -39,6 +39,12 @@ pub(super) fn remove_recursive(path:&Path)->io::Result<()> {
     else { fs::remove_file(path) }
 }
 
+/// Permanently remove an entry without following symbolic links.
+pub fn remove_permanently(path: &Path) -> io::Result<()> {
+    let path = absolute_entry(path)?;
+    remove_recursive(&path)
+}
+
 /// Copy or move an item into a directory. Existing destination files are preserved.
 pub fn paste(src:&Path,dir:&Path,cut:bool)->io::Result<()> {
     let src=absolute_entry(src)?;
