@@ -86,12 +86,12 @@ fn open_with_desktop_default(path: &Path) -> io::Result<()> {
 pub fn open(path: &Path) -> io::Result<()> {
     match handler_for(path)? {
         Handler::TextEditor => {
-            let editor = std::env::var("RFM_TEXT_EDITOR").unwrap_or_else(|_| "rpad".into());
-            spawn_detached(&editor, path)
+            // Keep the project association deterministic: text files always open in RPad.
+            spawn_detached("rpad", path)
         }
         Handler::PictureViewer => {
             let viewer = std::env::var("RFM_IMAGE_VIEWER")
-                .unwrap_or_else(|_| "oldraspi-picture-viewer".into());
+                .unwrap_or_else(|_| "rpv".into());
             match spawn_detached(&viewer, path) {
                 Ok(()) => Ok(()),
                 // Keep image opening usable before the project viewer is installed.
