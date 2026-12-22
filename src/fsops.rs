@@ -150,20 +150,48 @@ pub fn trash(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn is_supported_image(p: &Path) -> bool {
+    matches!(
+        p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
+        Some("jpg" | "jpeg" | "png" | "bmp" | "gif")
+    )
+}
+
 pub fn open(p: &Path) -> io::Result<()> {
-    let opener = std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into());
-    Command::new(opener)
-        .arg(p)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|mut c| {
-            // tunggu di thread agar tidak jadi zombie
-            std::thread::spawn(move || {
-                let _ = c.wait();
-            });
-        })
+    let image = is_supported_image(p);
+    let preferred = if image {
+        std::env::var("RFM_IMAGE_VIEWER").unwrap_or_else(|_| "rpv".into())
+    } else {
+        std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into())
+    };
+
+    let mut command = Command::new(&preferred);
+    command.arg(p).stdin(Stdio::null()).stdout(Stdio::null());
+    if !image {
+        command.stderr(Stdio::null());
+    }
+
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) if image && error.kind() == io::ErrorKind::NotFound => {
+            // RPV belum terpasang: gunakan desktop opener sebagai fallback.
+            let opener = std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into());
+            Command::new(opener)
+                .arg(p)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?
+        }
+        Err(error) => return Err(error),
+    };
+
+    // Tunggu di thread agar proses anak tidak menjadi zombie.
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 pub fn human(n: u64) -> String {
