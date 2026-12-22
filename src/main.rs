@@ -166,7 +166,7 @@ impl App {
             Prompt::NewDir => std::fs::create_dir(self.cwd.join(&text)),
             Prompt::NewFile => std::fs::OpenOptions::new().write(true).create_new(true).open(self.cwd.join(&text)).map(|_| ()),
             Prompt::Rename(p) => std::fs::rename(&p, self.cwd.join(&text)),
-            Prompt::GoTo | Prompt::TarArchive(_) => unreachable!(),
+            Prompt::GoTo | Prompt::TarArchive(_) | Prompt::ConfirmDelete(_) => unreachable!(),
         };
         match r {
             Ok(()) => {
@@ -262,7 +262,7 @@ impl App {
                 Prompt::Rename(_) => "Rename",
                 Prompt::GoTo => "Go to",
                 Prompt::TarArchive(_) => "Create archive (.tar/.tar.gz)",
-                Prompt::ConfirmDelete(_) => "Confirm permanent deletion",
+                Prompt::ConfirmDelete(_) => "Hapus permanen? Tekan Y untuk lanjut, N batal",
             };
             format!("{label}: {text}_")
         } else if !self.msg.is_empty() {
