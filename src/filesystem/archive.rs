@@ -6,6 +6,16 @@ use std::process::Command;
 /// Create an uncompressed .tar archive from entries in one directory.
 /// Paths are passed as separate argv values; no shell is involved.
 pub fn create_tar(entries: &[PathBuf], directory: &Path, name: &str) -> io::Result<PathBuf> {
+    create_archive_with(entries, directory, name, false)
+}
+
+/// Create a .tar or gzip-compressed .tar.gz archive, selected by filename suffix.
+pub fn create_archive(entries: &[PathBuf], directory: &Path, name: &str) -> io::Result<PathBuf> {
+    let lower = name.to_ascii_lowercase();
+    create_archive_with(entries, directory, name, lower.ends_with(".tar.gz") || lower.ends_with(".tgz"))
+}
+
+fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, compressed: bool) -> io::Result<PathBuf> {
     if entries.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "no entries selected"));
     }
@@ -15,9 +25,10 @@ pub fn create_tar(entries: &[PathBuf], directory: &Path, name: &str) -> io::Resu
 
     let directory = std::fs::canonicalize(directory)?;
     let mut archive_name = name.to_string();
-    if !archive_name.to_ascii_lowercase().ends_with(".tar") {
-        archive_name.push_str(".tar");
-    }
+    let lower = archive_name.to_ascii_lowercase();
+    if compressed {
+        if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") { archive_name.push_str(".tar.gz"); }
+    } else if !lower.ends_with(".tar") { archive_name.push_str(".tar"); }
     let output = directory.join(&archive_name);
     if output.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "archive already exists"));
@@ -36,8 +47,9 @@ pub fn create_tar(entries: &[PathBuf], directory: &Path, name: &str) -> io::Resu
         names.push(file_name);
     }
 
-    let status = Command::new("tar")
-        .arg("-cf")
+    let mut command = Command::new("tar");
+    if compressed { command.arg("-czf"); } else { command.arg("-cf"); }
+    let status = command
         .arg(&output)
         .arg("-C")
         .arg(&directory)
