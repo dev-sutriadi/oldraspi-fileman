@@ -1,11 +1,21 @@
 # rfm — pengelola berkas ringan untuk Raspberry Pi 1
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
+Tampilan meniru Explorer Windows NT 4 klasik: bilah menu (File, Edit, View, Help), toolbar, kolom Address, pohon folder
+"All Folders", daftar rinci (Name, Size, Type, Modified) dengan header yang bisa diklik untuk mengurutkan, scrollbar gaya NT,
+dan status bar berpanel (jumlah objek, ukuran terpilih, ruang kosong).
 
-Fitur: jelajah (klik ganda/Enter, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
-salin/potong/tempel (Ctrl+C/X/V), hapus ke tempat sampah freedesktop (Del), ganti nama (F2), folder baru (Ctrl+N),
-tampilkan tersembunyi (Ctrl+H), buka gambar JPEG/PNG/BMP/GIF dengan `rpv` sebagai penampil default, dan jenis berkas lain dengan `xdg-open`.
+![rfm gaya Explorer NT](docs/rfm-nt-explorer.png)
+
+Fitur: jelajah (klik ganda/Enter, Backspace naik, Alt+Kiri mundur), pohon folder dengan [+]/[-], kotak Address yang bisa
+diketik (klik atau Ctrl+L; mendukung `~`), pilih banyak (Ctrl+klik, Shift+klik/panah, Spasi, Ctrl+A), salin/potong/tempel
+(Ctrl+C/X/V), hapus ke tempat sampah freedesktop (Del), ganti nama (F2), folder baru (Ctrl+N), berkas tersembunyi (Ctrl+H),
+urut berdasarkan nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
+Gambar JPEG/PNG/BMP/GIF dibuka dengan `rpv` sebagai penampil default, jenis lain dengan `xdg-open`.
 Jika `rpv` belum tersedia, RFM kembali menggunakan `xdg-open`. Perintah dapat diubah melalui `RFM_IMAGE_VIEWER` dan `RFM_OPENER`.
+Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
+
+Tes: `cargo test` (butuh font DejaVu Sans terpasang).
 
 ## Instalasi (Raspberry Pi OS / Alpine di Pi 1)
 
@@ -30,9 +40,9 @@ Build ARMv6 (ringkas): `sh armv6/build-armv6-musl.sh` (lihat .github/workflows/a
 ## Ukuran dan RAM (emulator `qemu-arm -cpu arm1176`, BUKAN Pi asli)
 | | rfm | PCManFM 1.4 (Alpine 3.25) |
 |---|---|---|
-| Biner | 711 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
-| Puncak RSS proses QEMU, idle | 33 MB (lantai QEMU: busybox 9,6 MB) | tidak terukur (lihat bawah) |
-| 5.000 berkas | 33,6 MB | - |
+| Biner | 760 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
+| Puncak RSS proses QEMU, idle | 33,8 MB (lantai QEMU: busybox 9,6 MB) | tidak terukur (lihat bawah) |
+| 5.000 berkas | 36,3 MB | - |
 
 Catatan: RSS QEMU memuat cache terjemahan TCG, jadi angka RSS tamu sebenarnya lebih kecil dari selisih 23 MB; ini batas atas.
 PCManFM tidak bisa dijalankan di emulator ini: GTK3 Alpine 3.25 memuat semua gambar/ikon lewat glycin yang butuh `bwrap`

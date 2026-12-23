@@ -6,10 +6,14 @@ use std::process::{Command, Stdio};
 
 pub struct Entry {
     pub name: String,
+    /// Nama huruf kecil, untuk pengurutan tanpa alokasi di pembanding.
+    pub lname: String,
     pub is_dir: bool,
     pub size: u64,
+    pub mtime: i64,
 }
 
+/// Isi folder, belum diurutkan (pengurutan dilakukan pemanggil).
 pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
     let mut v = Vec::new();
     for e in fs::read_dir(dir)? {
@@ -19,15 +23,86 @@ pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
             continue;
         }
         let md = fs::metadata(e.path()).or_else(|_| e.metadata());
-        let (is_dir, size) = md.map(|m| (m.is_dir(), m.len())).unwrap_or((false, 0));
-        v.push(Entry { name, is_dir, size });
+        let (is_dir, size, mtime) = md
+            .map(|m| (m.is_dir(), m.len(), mtime_of(&m)))
+            .unwrap_or((false, 0, 0));
+        v.push(Entry { lname: name.to_lowercase(), name, is_dir, size, mtime });
     }
-    v.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
     Ok(v)
+}
+
+fn mtime_of(m: &fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    m.mtime()
+}
+
+/// Nama subfolder (diurutkan) untuk pohon folder.
+pub fn subdirs(dir: &Path, hidden: bool) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| is_dir_entry(e))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| hidden || !n.starts_with('.'))
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
+/// Murah: berhenti di subfolder pertama.
+pub fn has_subdirs(dir: &Path, hidden: bool) -> bool {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| is_dir_entry(&e) && (hidden || !e.file_name().to_string_lossy().starts_with('.')))
+}
+
+fn is_dir_entry(e: &fs::DirEntry) -> bool {
+    match e.file_type() {
+        Ok(t) if t.is_dir() => true,
+        Ok(t) if t.is_symlink() => fs::metadata(e.path()).map(|m| m.is_dir()).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Ruang kosong (byte) pada filesystem yang memuat `p`.
+pub fn free_bytes(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+/// Waktu lokal "dd/mm/yyyy HH:MM".
+pub fn fmt_time(t: i64) -> String {
+    let tt = t as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&tt, &mut tm) };
+    format!("{:02}/{:02}/{:04} {:02}:{:02}", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
+}
+
+pub fn ext_of(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(i) if i > 0 && i + 1 < name.len() => &name[i + 1..],
+        _ => "",
+    }
+}
+
+/// Teks kolom "Type" ala Explorer.
+pub fn type_label(e: &Entry) -> String {
+    if e.is_dir {
+        "File Folder".into()
+    } else {
+        match ext_of(&e.name) {
+            "" => "File".into(),
+            x => format!("{} File", x.to_uppercase()),
+        }
+    }
 }
 
 fn unique_dest(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
@@ -110,11 +185,15 @@ fn pct_encode(p: &Path) -> String {
 }
 
 fn now_iso() -> String {
-    // Waktu UTC tanpa dependensi (algoritma tanggal sipil Howard Hinnant).
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    iso(t)
+}
+
+/// Waktu UTC tanpa dependensi (algoritma tanggal sipil Howard Hinnant).
+fn iso(t: i64) -> String {
     let (days, rem) = (t.div_euclid(86400), t.rem_euclid(86400));
     let z = days + 719468;
     let era = z.div_euclid(146097);
@@ -194,6 +273,11 @@ pub fn open(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Kolom ukuran gaya Explorer: selalu dalam KB (pembulatan ke atas).
+pub fn human_kb(n: u64) -> String {
+    format!("{} KB", n.div_ceil(1024).max(1))
+}
+
 pub fn human(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
@@ -203,5 +287,89 @@ pub fn human(n: u64) -> String {
         format!("{:.1} MB", n as f64 / 1048576.0)
     } else {
         format!("{:.1} GB", n as f64 / 1073741824.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rfm-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn iso_dates() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00");
+        assert_eq!(iso(1_700_000_000), "2023-11-14T22:13:20");
+    }
+
+    #[test]
+    fn percent_encoding() {
+        assert_eq!(pct_encode(Path::new("/a b/é")), "/a%20b/%C3%A9");
+    }
+
+    #[test]
+    fn human_sizes() {
+        assert_eq!(human(10), "10 B");
+        assert_eq!(human(2048), "2.0 KB");
+        assert_eq!(human(3 << 20), "3.0 MB");
+    }
+
+    #[test]
+    fn extension_and_type() {
+        assert_eq!(ext_of("a.tar.gz"), "gz");
+        assert_eq!(ext_of(".bashrc"), "");
+        assert_eq!(ext_of("README"), "");
+        let e = Entry { name: "x.png".into(), lname: "x.png".into(), is_dir: false, size: 1, mtime: 0 };
+        assert_eq!(type_label(&e), "PNG File");
+    }
+
+    #[test]
+    fn paste_copy_and_unique_name() {
+        let d = tmp("paste");
+        fs::create_dir(d.join("sub")).unwrap();
+        fs::write(d.join("a.txt"), "hai").unwrap();
+        paste(&d.join("a.txt"), &d, false).unwrap();
+        paste(&d.join("a.txt"), &d, false).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a.txt (1)")).unwrap(), "hai");
+        assert!(d.join("a.txt (2)").exists());
+        paste(&d.join("a.txt"), &d.join("sub"), true).unwrap();
+        assert!(!d.join("a.txt").exists());
+        assert!(d.join("sub/a.txt").exists());
+        assert!(paste(&d.join("sub"), &d.join("sub"), true).is_err());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn trash_writes_info_and_moves() {
+        let d = tmp("trash");
+        std::env::set_var("XDG_DATA_HOME", d.join("data"));
+        fs::write(d.join("b b.txt"), "x").unwrap();
+        trash(&d.join("b b.txt")).unwrap();
+        assert!(!d.join("b b.txt").exists());
+        assert!(d.join("data/Trash/files/b b.txt").exists());
+        let info = fs::read_to_string(d.join("data/Trash/info/b b.txt.trashinfo")).unwrap();
+        assert!(info.starts_with("[Trash Info]\nPath=") && info.contains("b%20b.txt"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn tree_helpers() {
+        let d = tmp("tree");
+        fs::create_dir_all(d.join("B/inner")).unwrap();
+        fs::create_dir(d.join("a")).unwrap();
+        fs::create_dir(d.join(".hid")).unwrap();
+        fs::write(d.join("f"), "").unwrap();
+        assert_eq!(subdirs(&d, false), vec!["a", "B"]);
+        assert_eq!(subdirs(&d, true).len(), 3);
+        assert!(has_subdirs(&d, false));
+        assert!(!has_subdirs(&d.join("a"), false));
+        let l = list_dir(&d, false).unwrap();
+        assert_eq!(l.len(), 3);
+        let _ = fs::remove_dir_all(d);
     }
 }
