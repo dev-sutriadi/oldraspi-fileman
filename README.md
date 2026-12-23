@@ -2,9 +2,22 @@
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
-Toolbar: Back, Up, Refresh, New folder, New file, Archive. Fitur: jelajah (Panah Atas/Bawah untuk memilih, Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur), pilih banyak (Ctrl+klik, Spasi, Ctrl+A),
-salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ dari pilihan (Ctrl+T; nama berakhiran `.tar` atau `.tar.gz`), hapus ke tempat sampah freedesktop (Del), hapus permanen dengan konfirmasi (Shift+Delete), ganti nama (F2), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N),
-tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas lewat Ctrl+L, muat ulang direktori (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I), ringkasan ukuran pilihan.
+Tampilan meniru Explorer Windows NT 4 klasik: bilah menu (File, Edit, View, Help), toolbar, kotak Address, pohon folder
+"All Folders", daftar rinci (Name, Size, Type, Modified) dengan header yang bisa diklik untuk mengurutkan, scrollbar dan
+dialog gaya NT, serta status bar berpanel (jumlah objek, ukuran terpilih, ruang kosong).
+
+![rfm gaya Explorer NT](docs/rfm-nt-explorer.png)
+
+Toolbar: Back, Up, Cut, Copy, Paste, Delete, New folder, New file, Archive, Refresh. Fitur: jelajah (Panah Atas/Bawah memilih,
+Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur, klik pohon folder), pilih banyak (Ctrl+klik, Shift+klik/panah, Spasi,
+Ctrl+A), salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ dari pilihan (Ctrl+T; nama berakhiran `.tar` atau `.tar.gz`),
+hapus ke tempat sampah freedesktop (Del), hapus permanen dengan konfirmasi (Shift+Delete), ganti nama (F2; tidak menimpa berkas
+yang ada), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N), tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas
+lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I),
+urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
+Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
+
+Tes: `cargo test` (tes gambar dilewati bila font DejaVu Sans tidak terpasang).
 
 ## Pembukaan berkas
 
@@ -49,9 +62,9 @@ Build dari sumber: `sh armv6/build-armv6-musl.sh` (lihat .github/workflows/armv6
 
 | | rfm | PCManFM 1.4 (Alpine 3.25) |
 |---|---|---|
-| Biner | 711 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
-| Puncak RSS proses QEMU, idle | 33 MB (lantai QEMU: busybox 9,6 MB) | tidak terukur (lihat bawah) |
-| 5.000 berkas | 33,6 MB | - |
+| Biner | 789 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
+| Puncak RSS proses QEMU, idle | 36,0 MB (lantai QEMU: busybox 9,6 MB; v2 sebelum tampilan NT: 33,5 MB) | tidak terukur (lihat bawah) |
+| 5.000 berkas | 36,5 MB (v2 sebelumnya: 33,6 MB) | - |
 
 Catatan: RSS QEMU memuat cache terjemahan TCG, jadi angka RSS tamu sebenarnya lebih kecil dari selisih 23 MB; ini batas atas.
 PCManFM tidak bisa dijalankan di emulator ini: GTK3 Alpine 3.25 memuat semua gambar/ikon lewat glycin yang butuh `bwrap`
