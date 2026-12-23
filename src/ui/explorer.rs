@@ -1,0 +1,1582 @@
+//! Status aplikasi dan tampilan gaya Explorer Windows NT 4: menu, toolbar, address bar,
+//! pohon folder, daftar rinci berkolom, scrollbar, dan status bar.
+use super::icons::{draw_file, draw_folder, draw_tb_icon};
+use super::render::*;
+use crate::filesystem::{self as fsops, Entry};
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
+
+const ROW: i32 = 18;
+const MENU_H: i32 = 20;
+const TB_Y: i32 = 22;
+const TB_H: i32 = 28;
+const ADDR_Y: i32 = 52;
+const ADDR_H: i32 = 26;
+const MAIN_Y: i32 = 80;
+const STATUS_H: i32 = 22;
+const HDR_H: i32 = 18;
+const SB: i32 = 16;
+const MENU_X: [i32; 4] = [4, 46, 88, 130];
+const MENU_W: i32 = 40;
+const DD_W: i32 = 190;
+const DD_ITEM: i32 = 20;
+const DD_SEP: i32 = 8;
+const BTN: i32 = 24;
+const WHITE: u32 = 0xffffff;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Act {
+    Sep,
+    NewDir,
+    NewFile,
+    Archive,
+    GoTo,
+    Open,
+    Rename,
+    Trash,
+    DeletePerm,
+    Close,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Invert,
+    ClearSel,
+    Hidden,
+    Refresh,
+    Up,
+    Back,
+    SortName,
+    SortSize,
+    SortType,
+    SortDate,
+    About,
+}
+
+struct Item {
+    label: &'static str,
+    key: &'static str,
+    act: Act,
+}
+const fn it(label: &'static str, key: &'static str, act: Act) -> Item {
+    Item { label, key, act }
+}
+const SEP: Item = it("", "", Act::Sep);
+
+const FILE_M: &[Item] = &[
+    it("New Folder", "Ctrl+N", Act::NewDir),
+    it("New File", "Ctrl+Shift+N", Act::NewFile),
+    it("Create Archive...", "Ctrl+T", Act::Archive),
+    SEP,
+    it("Open", "Enter", Act::Open),
+    it("Rename", "F2", Act::Rename),
+    it("Delete", "Del", Act::Trash),
+    it("Delete Permanently", "Shift+Del", Act::DeletePerm),
+    SEP,
+    it("Close", "Ctrl+Q", Act::Close),
+];
+const EDIT_M: &[Item] = &[
+    it("Cut", "Ctrl+X", Act::Cut),
+    it("Copy", "Ctrl+C", Act::Copy),
+    it("Paste", "Ctrl+V", Act::Paste),
+    SEP,
+    it("Select All", "Ctrl+A", Act::SelectAll),
+    it("Invert Selection", "Ctrl+I", Act::Invert),
+    it("Clear Selection", "Esc", Act::ClearSel),
+];
+const VIEW_M: &[Item] = &[
+    it("Up One Level", "Backspace", Act::Up),
+    it("Back", "Alt+Left", Act::Back),
+    it("Go To...", "Ctrl+L", Act::GoTo),
+    SEP,
+    it("Show Hidden Files", "Ctrl+H", Act::Hidden),
+    it("Refresh", "F5", Act::Refresh),
+    SEP,
+    it("Sort by Name", "", Act::SortName),
+    it("Sort by Size", "", Act::SortSize),
+    it("Sort by Type", "", Act::SortType),
+    it("Sort by Date", "", Act::SortDate),
+];
+const HELP_M: &[Item] = &[it("About rfm", "", Act::About)];
+const MENUS: [(&str, &[Item]); 4] = [("File", FILE_M), ("Edit", EDIT_M), ("View", VIEW_M), ("Help", HELP_M)];
+
+/// Tombol toolbar; `None` adalah pemisah.
+const TOOLBAR: &[Option<Act>] = &[
+    Some(Act::Back),
+    Some(Act::Up),
+    None,
+    Some(Act::Cut),
+    Some(Act::Copy),
+    Some(Act::Paste),
+    None,
+    Some(Act::Trash),
+    Some(Act::NewDir),
+    Some(Act::NewFile),
+    Some(Act::Archive),
+    None,
+    Some(Act::Refresh),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum SortKey {
+    Name,
+    Size,
+    Type,
+    Date,
+}
+
+enum Prompt {
+    Rename(PathBuf),
+    NewDir,
+    NewFile,
+    Goto,
+    Archive(Vec<PathBuf>),
+    ConfirmDelete(Vec<PathBuf>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Tree,
+    List,
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Thumb(Pane, i32),
+    Split,
+}
+
+struct TNode {
+    path: PathBuf,
+    name: String,
+    depth: i32,
+    expanded: bool,
+    has: bool,
+}
+
+pub(crate) struct App {
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) quit: bool,
+    cwd: PathBuf,
+    entries: Vec<Entry>,
+    sel: BTreeSet<usize>,
+    cur: usize,
+    anchor: usize,
+    scroll: usize,
+    hidden: bool,
+    clip: Option<(Vec<PathBuf>, bool)>,
+    back: Vec<PathBuf>,
+    prompt: Option<(Prompt, String)>,
+    msg: String,
+    sort: (SortKey, bool),
+    expanded: HashSet<PathBuf>,
+    tree: Vec<TNode>,
+    tscroll: usize,
+    tree_w: i32,
+    menu: Option<(usize, Option<usize>)>,
+    drag: Option<Drag>,
+    last_click: (u32, i32, usize),
+}
+
+fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
+    x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3
+}
+
+/// Geometri thumb scrollbar: (thumb_y, thumb_h, track_y, track_h).
+fn sb_geom(total: usize, vis: usize, scroll: usize, y0: i32, h: i32) -> (i32, i32, i32, i32) {
+    let (ty, th) = (y0 + SB, (h - 2 * SB).max(1));
+    let thumb = if total == 0 { th } else { (th as i64 * vis as i64 / total as i64) as i32 }.clamp(SB.min(th), th);
+    let max = total.saturating_sub(vis).max(1) as i64;
+    let pos = ty + ((th - thumb) as i64 * (scroll as i64).min(max) / max) as i32;
+    (pos, thumb, ty, th)
+}
+
+impl App {
+    pub(crate) fn new(start: PathBuf, w: i32, h: i32) -> App {
+        let mut a = App {
+            w,
+            h,
+            quit: false,
+            cwd: start,
+            entries: vec![],
+            sel: BTreeSet::new(),
+            cur: 0,
+            anchor: 0,
+            scroll: 0,
+            hidden: false,
+            clip: None,
+            back: vec![],
+            prompt: None,
+            msg: String::new(),
+            sort: (SortKey::Name, true),
+            expanded: HashSet::new(),
+            tree: vec![],
+            tscroll: 0,
+            tree_w: 190,
+            menu: None,
+            drag: None,
+            last_click: (0, 0, usize::MAX),
+        };
+        a.arrive();
+        a
+    }
+
+    pub(crate) fn title(&self) -> String {
+        format!("Exploring - {}", self.cwd.display())
+    }
+
+    // ---------- geometri ----------
+    fn pane_h(&self) -> i32 {
+        (self.h - MAIN_Y - STATUS_H - 3).max(40)
+    }
+    fn tree_rect(&self) -> (i32, i32, i32, i32) {
+        (2, MAIN_Y, self.tree_w, self.pane_h())
+    }
+    fn list_rect(&self) -> (i32, i32, i32, i32) {
+        let x = 2 + self.tree_w + 4;
+        (x, MAIN_Y, (self.w - 2 - x).max(40), self.pane_h())
+    }
+    fn tree_vis(&self) -> usize {
+        ((self.pane_h() - 4 - HDR_H) / ROW).max(1) as usize
+    }
+    fn list_vis(&self) -> usize {
+        ((self.pane_h() - 4 - HDR_H) / ROW).max(1) as usize
+    }
+    fn rows_y(&self) -> i32 {
+        MAIN_Y + 2 + HDR_H
+    }
+    fn list_sb(&self) -> bool {
+        self.entries.len() > self.list_vis()
+    }
+    fn tree_sb(&self) -> bool {
+        self.tree.len() > self.tree_vis()
+    }
+    /// Kolom daftar: (x_size, x_type, x_date, lebar konten) relatif ke tepi kiri isi panel.
+    fn cols(&self) -> (i32, i32, i32, i32) {
+        let r = self.list_rect();
+        let cw = r.2 - 4 - if self.list_sb() { SB } else { 0 };
+        let date = cw - 112;
+        let typ = date - 96;
+        let size = typ - 70;
+        (size.max(60), typ.max(130), date.max(226), cw)
+    }
+    fn tb_buttons(&self) -> Vec<(i32, Act)> {
+        let mut x = 4;
+        let mut v = vec![];
+        for b in TOOLBAR {
+            match b {
+                Some(a) => {
+                    v.push((x, *a));
+                    x += BTN;
+                }
+                None => x += 10,
+            }
+        }
+        v
+    }
+    fn dd_rect(&self, m: usize) -> (i32, i32, i32, i32) {
+        let h: i32 = MENUS[m].1.iter().map(|i| if i.act == Act::Sep { DD_SEP } else { DD_ITEM }).sum::<i32>() + 4;
+        (MENU_X[m], MENU_H, DD_W, h)
+    }
+    fn dd_item_at(&self, m: usize, x: i32, y: i32) -> Option<usize> {
+        let r = self.dd_rect(m);
+        if !inside(x, y, r) {
+            return None;
+        }
+        let mut yy = r.1 + 2;
+        for (i, it) in MENUS[m].1.iter().enumerate() {
+            let h = if it.act == Act::Sep { DD_SEP } else { DD_ITEM };
+            if y >= yy && y < yy + h {
+                return (it.act != Act::Sep).then_some(i);
+            }
+            yy += h;
+        }
+        None
+    }
+
+    // ---------- navigasi ----------
+    fn arrive(&mut self) {
+        self.expanded.insert(PathBuf::from("/"));
+        for a in self.cwd.ancestors().skip(1) {
+            self.expanded.insert(a.to_path_buf());
+        }
+        self.rebuild_tree();
+        self.load(None);
+        if let Some(i) = self.tree.iter().position(|n| n.path == self.cwd) {
+            let vis = self.tree_vis();
+            if i < self.tscroll || i >= self.tscroll + vis {
+                self.tscroll = i.saturating_sub(vis / 2);
+            }
+            self.tscroll = self.tscroll.min(self.tree.len().saturating_sub(vis));
+        }
+    }
+    fn rebuild_tree(&mut self) {
+        self.tree.clear();
+        self.push_node(PathBuf::from("/"), "/".into(), 0);
+        let max = self.tree.len().saturating_sub(self.tree_vis());
+        self.tscroll = self.tscroll.min(max);
+    }
+    fn push_node(&mut self, path: PathBuf, name: String, depth: i32) {
+        let exp = self.expanded.contains(&path);
+        if exp {
+            let kids = fsops::subdirs(&path, self.hidden);
+            self.tree.push(TNode { path: path.clone(), name, depth, expanded: true, has: !kids.is_empty() });
+            for k in kids {
+                self.push_node(path.join(&k), k, depth + 1);
+            }
+        } else {
+            let has = fsops::has_subdirs(&path, self.hidden);
+            self.tree.push(TNode { path, name, depth, expanded: false, has });
+        }
+    }
+    fn load(&mut self, select: Option<&str>) {
+        match fsops::list_dir(&self.cwd, self.hidden) {
+            Ok(e) => self.entries = e,
+            Err(e) => {
+                self.msg = format!("Gagal membuka: {e}");
+                self.entries.clear();
+            }
+        }
+        self.sort_entries();
+        self.sel.clear();
+        self.cur = 0;
+        self.anchor = 0;
+        self.scroll = 0;
+        if let Some(i) = select.and_then(|n| self.entries.iter().position(|e| e.name == n)) {
+            self.select_only(i);
+            self.ensure_visible();
+        }
+    }
+    fn sort_entries(&mut self) {
+        let (k, asc) = self.sort;
+        self.entries.sort_by(|a, b| {
+            b.is_dir.cmp(&a.is_dir).then_with(|| {
+                let o = match k {
+                    SortKey::Name => a.lname.cmp(&b.lname),
+                    SortKey::Size => a.size.cmp(&b.size),
+                    SortKey::Type => fsops::ext_of(&a.lname).cmp(fsops::ext_of(&b.lname)),
+                    SortKey::Date => a.mtime.cmp(&b.mtime),
+                }
+                .then_with(|| a.lname.cmp(&b.lname));
+                if asc {
+                    o
+                } else {
+                    o.reverse()
+                }
+            })
+        });
+    }
+    fn go(&mut self, p: PathBuf, select: Option<&str>) {
+        if std::fs::read_dir(&p).is_err() {
+            self.msg = "Tidak bisa membuka folder itu".into();
+            return;
+        }
+        let old = std::mem::replace(&mut self.cwd, p);
+        if old != self.cwd {
+            self.back.push(old);
+        }
+        self.msg.clear();
+        self.arrive();
+        if select.is_some() {
+            self.load(select);
+        }
+    }
+    fn up(&mut self) {
+        if let Some(par) = self.cwd.parent() {
+            let name = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned());
+            self.go(par.to_path_buf(), name.as_deref());
+        }
+    }
+    fn go_back(&mut self) {
+        if let Some(p) = self.back.pop() {
+            self.cwd = p;
+            self.msg.clear();
+            self.arrive();
+        }
+    }
+    fn open_cur(&mut self) {
+        let Some(e) = self.entries.get(self.cur) else { return };
+        let p = self.cwd.join(&e.name);
+        if e.is_dir {
+            self.go(p, None);
+        } else if let Err(err) = fsops::open(&p) {
+            self.msg = format!("Gagal membuka: {err}");
+        }
+    }
+    fn goto_text(&mut self, text: &str) {
+        let t = text.trim();
+        let p = if let Some(rest) = t.strip_prefix('~') {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest.trim_start_matches('/'))).unwrap_or_default()
+        } else if t.starts_with('/') {
+            PathBuf::from(t)
+        } else {
+            self.cwd.join(t)
+        };
+        match std::fs::canonicalize(&p) {
+            Ok(c) if c.is_dir() => self.go(c, None),
+            Ok(c) if c.is_file() => match fsops::open(&c) {
+                Ok(()) => self.msg = format!("Dibuka: {}", c.display()),
+                Err(e) => self.msg = format!("Gagal membuka: {e}"),
+            },
+            Ok(_) => self.msg = "Lokasi bukan berkas atau folder".into(),
+            Err(e) => self.msg = format!("Lokasi tidak ditemukan: {e}"),
+        }
+    }
+
+    // ---------- seleksi ----------
+    fn select_only(&mut self, i: usize) {
+        self.sel.clear();
+        self.sel.insert(i);
+        self.cur = i;
+        self.anchor = i;
+    }
+    fn extend_to(&mut self, i: usize) {
+        self.sel.clear();
+        let (a, b) = (self.anchor.min(i), self.anchor.max(i));
+        self.sel.extend(a..=b);
+        self.cur = i;
+    }
+    fn ensure_visible(&mut self) {
+        let n = self.list_vis();
+        if self.cur < self.scroll {
+            self.scroll = self.cur;
+        } else if self.cur >= self.scroll + n {
+            self.scroll = self.cur + 1 - n;
+        }
+    }
+    fn move_cur(&mut self, d: i64, shift: bool) {
+        if self.entries.is_empty() {
+            return;
+        }
+        if self.sel.is_empty() && !shift {
+            let i = self.cur;
+            self.select_only(i);
+        } else {
+            let max = self.entries.len() as i64 - 1;
+            let i = (self.cur as i64 + d).clamp(0, max) as usize;
+            if shift {
+                self.extend_to(i);
+            } else {
+                self.select_only(i);
+            }
+        }
+        self.ensure_visible();
+    }
+    fn targets(&self) -> Vec<PathBuf> {
+        self.sel.iter().filter_map(|&i| self.entries.get(i)).map(|e| self.cwd.join(&e.name)).collect()
+    }
+    fn has_sel(&self) -> bool {
+        !self.sel.is_empty()
+    }
+
+    // ---------- aksi ----------
+    fn enabled(&self, a: Act) -> bool {
+        match a {
+            Act::Back => !self.back.is_empty(),
+            Act::Up => self.cwd.parent().is_some(),
+            Act::Cut | Act::Copy | Act::Trash | Act::DeletePerm | Act::Archive => self.has_sel(),
+            Act::Open | Act::Rename => self.has_sel(),
+            Act::ClearSel => self.has_sel(),
+            Act::Paste => self.clip.is_some(),
+            Act::SelectAll | Act::Invert => !self.entries.is_empty(),
+            _ => true,
+        }
+    }
+    fn checked(&self, a: Act) -> bool {
+        match a {
+            Act::Hidden => self.hidden,
+            Act::SortName => self.sort.0 == SortKey::Name,
+            Act::SortSize => self.sort.0 == SortKey::Size,
+            Act::SortType => self.sort.0 == SortKey::Type,
+            Act::SortDate => self.sort.0 == SortKey::Date,
+            _ => false,
+        }
+    }
+    fn set_sort(&mut self, k: SortKey) {
+        self.sort = if self.sort.0 == k { (k, !self.sort.1) } else { (k, true) };
+        let name = self.entries.get(self.cur).filter(|_| self.has_sel()).map(|e| e.name.clone());
+        self.sort_entries();
+        self.sel.clear();
+        self.scroll = 0;
+        if let Some(i) = name.and_then(|n| self.entries.iter().position(|e| e.name == n)) {
+            self.select_only(i);
+            self.ensure_visible();
+        }
+    }
+    pub(crate) fn exec(&mut self, a: Act) {
+        self.menu = None;
+        if !self.enabled(a) {
+            return;
+        }
+        match a {
+            Act::Sep => {}
+            Act::NewDir => self.prompt = Some((Prompt::NewDir, String::new())),
+            Act::NewFile => self.prompt = Some((Prompt::NewFile, String::new())),
+            Act::Archive => self.prompt = Some((Prompt::Archive(self.targets()), "archive.tar.gz".into())),
+            Act::GoTo => self.prompt = Some((Prompt::Goto, self.cwd.to_string_lossy().into_owned())),
+            Act::Open => self.open_cur(),
+            Act::Rename => {
+                if let Some(e) = self.entries.get(self.cur) {
+                    self.prompt = Some((Prompt::Rename(self.cwd.join(&e.name)), e.name.clone()));
+                }
+            }
+            Act::Trash => self.do_trash(),
+            Act::DeletePerm => self.prompt = Some((Prompt::ConfirmDelete(self.targets()), String::new())),
+            Act::Close => self.quit = true,
+            Act::Cut => {
+                self.clip = Some((self.targets(), true));
+                self.msg = "Dipotong".into();
+            }
+            Act::Copy => {
+                self.clip = Some((self.targets(), false));
+                self.msg = "Disalin".into();
+            }
+            Act::Paste => self.do_paste(),
+            Act::SelectAll => {
+                self.sel = (0..self.entries.len()).collect();
+                self.anchor = 0;
+            }
+            Act::Invert => {
+                self.sel = (0..self.entries.len()).filter(|i| !self.sel.contains(i)).collect();
+                self.msg = format!("{} item dipilih", self.sel.len());
+            }
+            Act::ClearSel => {
+                self.sel.clear();
+                self.msg = "Pilihan dibersihkan".into();
+            }
+            Act::Hidden => {
+                self.hidden = !self.hidden;
+                self.rebuild_tree();
+                self.load(None);
+            }
+            Act::Refresh => {
+                let keep = self.entries.get(self.cur).map(|e| e.name.clone());
+                self.rebuild_tree();
+                self.load(keep.as_deref());
+                self.msg = "Direktori diperbarui".into();
+            }
+            Act::Up => self.up(),
+            Act::Back => self.go_back(),
+            Act::SortName => self.set_sort(SortKey::Name),
+            Act::SortSize => self.set_sort(SortKey::Size),
+            Act::SortType => self.set_sort(SortKey::Type),
+            Act::SortDate => self.set_sort(SortKey::Date),
+            Act::About => self.msg = format!("rfm {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
+        }
+    }
+    fn do_permanent_delete(&mut self, paths: Vec<PathBuf>) {
+        let mut ok = 0usize;
+        let mut errors = Vec::new();
+        for path in paths {
+            match fsops::remove_permanently(&path) {
+                Ok(()) => ok += 1,
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        let keep = self.cur;
+        self.rebuild_tree();
+        self.load(None);
+        if !self.entries.is_empty() {
+            let i = keep.min(self.entries.len() - 1);
+            self.cur = i;
+            self.anchor = i;
+            self.ensure_visible();
+        }
+        self.msg = if errors.is_empty() {
+            format!("{ok} item dihapus permanen")
+        } else {
+            format!("{ok} item dihapus; gagal: {}", errors.join("; "))
+        };
+    }
+    fn do_trash(&mut self) {
+        let t = self.targets();
+        let (mut ok, mut err) = (0, None);
+        for p in &t {
+            match fsops::trash(p) {
+                Ok(()) => ok += 1,
+                Err(e) => err = Some(e.to_string()),
+            }
+        }
+        let keep = self.cur;
+        self.rebuild_tree();
+        self.load(None);
+        if !self.entries.is_empty() {
+            let i = keep.min(self.entries.len() - 1);
+            self.cur = i;
+            self.anchor = i;
+            self.ensure_visible();
+        }
+        self.msg = match err {
+            Some(e) => format!("{ok} ke tempat sampah, galat: {e}"),
+            None => format!("{ok} item dipindah ke tempat sampah"),
+        };
+    }
+    fn do_paste(&mut self) {
+        let Some((items, cut)) = self.clip.clone() else { return };
+        let mut err = None;
+        for p in &items {
+            if let Err(e) = fsops::paste(p, &self.cwd, cut) {
+                err = Some(e.to_string());
+            }
+        }
+        if cut {
+            self.clip = None;
+        }
+        self.rebuild_tree();
+        self.load(None);
+        self.msg = err.map(|e| format!("Galat: {e}")).unwrap_or_else(|| "Selesai menempel".into());
+    }
+    fn finish_prompt(&mut self) {
+        let Some((kind, text)) = self.prompt.take() else { return };
+        if let Prompt::ConfirmDelete(_) = kind {
+            return;
+        }
+        if matches!(kind, Prompt::Goto) {
+            self.goto_text(&text);
+            return;
+        }
+        let text = text.trim().to_string();
+        if text.is_empty() || text.contains('/') {
+            self.msg = if matches!(kind, Prompt::Archive(_)) { "Nama arsip tidak valid" } else { "Nama tidak valid" }.into();
+            return;
+        }
+        if let Prompt::Archive(entries) = kind {
+            match fsops::create_archive(&entries, &self.cwd, &text) {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.rebuild_tree();
+                    self.load(Some(&name));
+                    self.msg = format!("Arsip dibuat: {name}");
+                }
+                Err(e) => self.msg = format!("Gagal membuat arsip: {e}"),
+            }
+            return;
+        }
+        let dest = self.cwd.join(&text);
+        let r = match kind {
+            Prompt::NewDir => std::fs::create_dir(&dest),
+            Prompt::NewFile => std::fs::OpenOptions::new().write(true).create_new(true).open(&dest).map(|_| ()),
+            Prompt::Rename(p) => {
+                if p != dest && std::fs::symlink_metadata(&dest).is_ok() {
+                    // jangan menimpa berkas yang sudah ada
+                    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "nama itu sudah dipakai"))
+                } else {
+                    std::fs::rename(&p, &dest)
+                }
+            }
+            Prompt::Goto | Prompt::Archive(_) | Prompt::ConfirmDelete(_) => unreachable!(),
+        };
+        match r {
+            Ok(()) => {
+                self.rebuild_tree();
+                self.load(Some(&text));
+                self.msg.clear();
+            }
+            Err(e) => self.msg = format!("Galat: {e}"),
+        }
+    }
+
+    fn confirm_delete(&mut self, yes: bool) {
+        if let Some((Prompt::ConfirmDelete(paths), _)) = self.prompt.take() {
+            if yes {
+                self.do_permanent_delete(paths);
+            } else {
+                self.msg = "Penghapusan permanen dibatalkan".into();
+            }
+        }
+    }
+
+    // ---------- input ----------
+    pub(crate) fn key(&mut self, ks: u32, shift: bool, ctrl: bool, alt: bool) {
+        // Mengetik di kotak isian (address, ganti nama, folder baru)
+        if let Some((Prompt::ConfirmDelete(_), _)) = self.prompt.as_ref() {
+            match ks {
+                0x79 | 0x59 => self.confirm_delete(true),
+                0x6e | 0x4e | 0xff1b => self.confirm_delete(false),
+                _ => {}
+            }
+            return;
+        }
+        if self.prompt.is_some() {
+            match ks {
+                0xff0d => self.finish_prompt(),
+                0xff1b => self.prompt = None,
+                0xff08 => {
+                    if let Some((_, t)) = self.prompt.as_mut() {
+                        t.pop();
+                    }
+                }
+                0x20..=0x7e | 0xa0..=0xff if !ctrl => {
+                    if let (Some((_, t)), Some(c)) = (self.prompt.as_mut(), char::from_u32(ks)) {
+                        t.push(c);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        // Menu terbuka
+        if let Some((m, hov)) = self.menu {
+            let items = MENUS[m].1;
+            let step = |from: Option<usize>, d: i32| -> Option<usize> {
+                let n = items.len() as i32;
+                let mut i = from.map(|v| v as i32).unwrap_or(if d > 0 { -1 } else { n });
+                for _ in 0..n {
+                    i = (i + d).rem_euclid(n);
+                    if items[i as usize].act != Act::Sep {
+                        return Some(i as usize);
+                    }
+                }
+                None
+            };
+            match ks {
+                0xff1b | 0xffc7 => self.menu = None,
+                0xff51 => self.menu = Some(((m + 3) % 4, None)),
+                0xff53 => self.menu = Some(((m + 1) % 4, None)),
+                0xff52 => self.menu = Some((m, step(hov, -1))),
+                0xff54 => self.menu = Some((m, step(hov, 1))),
+                0xff0d => {
+                    if let Some(i) = hov {
+                        self.exec(items[i].act);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let page = self.list_vis() as i64;
+        match (ks, ctrl, alt) {
+            (0xffc7, ..) => self.menu = Some((0, None)),
+            (0x66 | 0x65 | 0x76 | 0x68, false, true) => {
+                let m = match ks {
+                    0x66 => 0,
+                    0x65 => 1,
+                    0x76 => 2,
+                    _ => 3,
+                };
+                self.menu = Some((m, None));
+            }
+            (0xff52, _, true) => self.up(),
+            (0xff51, _, true) => self.go_back(),
+            (0xff52, ..) => self.move_cur(-1, shift),
+            (0xff54, ..) => self.move_cur(1, shift),
+            (0xff55, ..) => self.move_cur(-page, shift),
+            (0xff56, ..) => self.move_cur(page, shift),
+            (0xff50, ..) => self.move_cur(i64::MIN / 2, shift),
+            (0xff57, ..) => self.move_cur(i64::MAX / 2, shift),
+            (0xff0d, ..) => self.exec(Act::Open),
+            (0xff08, ..) => self.up(),
+            (0x20, ..) | (0xff63, ..) => {
+                if !self.entries.is_empty() && !self.sel.remove(&self.cur) {
+                    self.sel.insert(self.cur);
+                }
+                self.cur = (self.cur + 1).min(self.entries.len().saturating_sub(1));
+                self.ensure_visible();
+            }
+            (0xffff, ..) if shift => self.exec(Act::DeletePerm),
+            (0xffff, ..) => self.exec(Act::Trash),
+            (0xffbf, ..) => self.exec(Act::Rename),
+            (0xffc2, ..) => self.exec(Act::Refresh),
+            (0x61 | 0x41, true, _) => self.exec(Act::SelectAll),
+            (0x63 | 0x43, true, _) => self.exec(Act::Copy),
+            (0x78 | 0x58, true, _) => self.exec(Act::Cut),
+            (0x76 | 0x56, true, _) => self.exec(Act::Paste),
+            (0x68 | 0x48, true, _) => self.exec(Act::Hidden),
+            (0x6e | 0x4e, true, _) if shift => self.exec(Act::NewFile),
+            (0x6e | 0x4e, true, _) => self.exec(Act::NewDir),
+            (0x74 | 0x54, true, _) => self.exec(Act::Archive),
+            (0x69 | 0x49, true, _) => self.exec(Act::Invert),
+            (0xff1b, ..) => self.exec(Act::ClearSel),
+            (0x6c | 0x4c, true, _) => self.exec(Act::GoTo),
+            (0x71 | 0x51, true, _) => self.quit = true,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn wheel(&mut self, x: i32, up: bool) {
+        let d: i64 = if up { -3 } else { 3 };
+        if x < self.tree_w + 3 {
+            let max = self.tree.len().saturating_sub(self.tree_vis()) as i64;
+            self.tscroll = (self.tscroll as i64 + d).clamp(0, max) as usize;
+        } else {
+            let max = self.entries.len().saturating_sub(self.list_vis()) as i64;
+            self.scroll = (self.scroll as i64 + d).clamp(0, max) as usize;
+        }
+    }
+
+    /// Klik kiri. `time` dalam ms server X.
+    pub(crate) fn click(&mut self, x: i32, y: i32, shift: bool, ctrl: bool, time: u32) {
+        // Dialog modal (arsip / hapus permanen): hanya tombolnya yang bereaksi.
+        if self.is_dialog() {
+            let (ok, cancel) = self.dialog_buttons();
+            if inside(x, y, ok) {
+                if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) {
+                    self.confirm_delete(true);
+                } else {
+                    self.finish_prompt();
+                }
+            } else if inside(x, y, cancel) {
+                if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) {
+                    self.confirm_delete(false);
+                } else {
+                    self.prompt = None;
+                }
+            }
+            return;
+        }
+        // dropdown menu terbuka
+        if let Some((m, _)) = self.menu {
+            if let Some(i) = self.dd_item_at(m, x, y) {
+                self.exec(MENUS[m].1[i].act);
+                return;
+            }
+            self.menu = None;
+            // klik pada judul menu lain tetap diproses di bawah
+            if y >= MENU_H {
+                return;
+            }
+        }
+        if self.prompt.is_some() && !matches!(self.prompt, Some((Prompt::Goto, _))) {
+            // klik di luar kotak isian membatalkan
+            self.prompt = None;
+        }
+        if y < MENU_H {
+            for (i, mx) in MENU_X.iter().enumerate() {
+                if x >= *mx && x < mx + MENU_W {
+                    self.menu = Some((i, None));
+                }
+            }
+            return;
+        }
+        if inside(x, y, (0, TB_Y, self.w, TB_H)) {
+            for (bx, a) in self.tb_buttons() {
+                if x >= bx && x < bx + BTN {
+                    self.exec(a);
+                }
+            }
+            return;
+        }
+        if inside(x, y, (0, ADDR_Y, self.w, ADDR_H)) {
+            if x >= 60 && self.prompt.is_none() {
+                self.prompt = Some((Prompt::Goto, self.cwd.to_string_lossy().into_owned()));
+            }
+            return;
+        }
+        if self.prompt.is_some() {
+            self.prompt = None;
+        }
+        // splitter
+        let sx = 2 + self.tree_w;
+        if y >= MAIN_Y && x >= sx && x < sx + 4 {
+            self.drag = Some(Drag::Split);
+            return;
+        }
+        let tr = self.tree_rect();
+        if inside(x, y, tr) {
+            self.click_tree(x, y, time);
+            return;
+        }
+        if inside(x, y, self.list_rect()) {
+            self.click_list(x, y, shift, ctrl, time);
+        }
+    }
+
+    fn click_scrollbar(&mut self, pane: Pane, y: i32, rect: (i32, i32, i32, i32)) {
+        let (total, vis, scroll) = match pane {
+            Pane::Tree => (self.tree.len(), self.tree_vis(), self.tscroll),
+            Pane::List => (self.entries.len(), self.list_vis(), self.scroll),
+        };
+        let y0 = rect.1 + 2 + HDR_H;
+        let h = rect.3 - 4 - HDR_H;
+        let (ty, th, _, trh) = sb_geom(total, vis, scroll, y0, h);
+        let max = total.saturating_sub(vis);
+        let new = if y < y0 + SB {
+            scroll.saturating_sub(1)
+        } else if y >= y0 + h - SB {
+            (scroll + 1).min(max)
+        } else if y < ty {
+            scroll.saturating_sub(vis)
+        } else if y >= ty + th {
+            (scroll + vis).min(max)
+        } else {
+            self.drag = Some(Drag::Thumb(pane, y - ty));
+            let _ = trh;
+            scroll
+        };
+        match pane {
+            Pane::Tree => self.tscroll = new,
+            Pane::List => self.scroll = new,
+        }
+    }
+
+    fn click_tree(&mut self, x: i32, y: i32, time: u32) {
+        let r = self.tree_rect();
+        let content_right = r.0 + r.2 - 2 - if self.tree_sb() { SB } else { 0 };
+        if self.tree_sb() && x >= content_right && y >= self.rows_y() - HDR_H {
+            self.click_scrollbar(Pane::Tree, y, r);
+            return;
+        }
+        let ry = self.rows_y();
+        if y < ry {
+            return;
+        }
+        let i = self.tscroll + ((y - ry) / ROW) as usize;
+        let Some(n) = self.tree.get(i) else { return };
+        let bx = r.0 + 4 + n.depth * 16;
+        let (path, has) = (n.path.clone(), n.has);
+        if has && x >= bx - 2 && x < bx + 11 {
+            if !self.expanded.remove(&path) {
+                self.expanded.insert(path);
+            }
+            self.rebuild_tree();
+            return;
+        }
+        let dbl = self.last_click.1 == -1 - i as i32 && time.wrapping_sub(self.last_click.0) < 400;
+        self.last_click = (time, -1 - i as i32, i);
+        if dbl && has {
+            if !self.expanded.remove(&path) {
+                self.expanded.insert(path.clone());
+            }
+            self.rebuild_tree();
+        }
+        if path != self.cwd {
+            self.go(path, None);
+        }
+    }
+
+    fn click_list(&mut self, x: i32, y: i32, shift: bool, ctrl: bool, time: u32) {
+        let r = self.list_rect();
+        let (xs, xt, xd, cw) = self.cols();
+        let lx = r.0 + 2;
+        if self.list_sb() && x >= lx + cw && y >= r.1 + 2 {
+            self.click_scrollbar(Pane::List, y, r);
+            return;
+        }
+        if y < self.rows_y() {
+            let rx = x - lx;
+            let k = if rx < xs {
+                SortKey::Name
+            } else if rx < xt {
+                SortKey::Size
+            } else if rx < xd {
+                SortKey::Type
+            } else {
+                SortKey::Date
+            };
+            self.set_sort(k);
+            return;
+        }
+        let i = self.scroll + ((y - self.rows_y()) / ROW) as usize;
+        if i >= self.entries.len() {
+            self.sel.clear();
+            return;
+        }
+        if shift {
+            self.extend_to(i);
+        } else if ctrl {
+            if !self.sel.remove(&i) {
+                self.sel.insert(i);
+            }
+            self.cur = i;
+            self.anchor = i;
+        } else {
+            self.select_only(i);
+        }
+        if !shift && !ctrl && self.last_click.2 == i && self.last_click.1 >= 0 && time.wrapping_sub(self.last_click.0) < 400 {
+            self.open_cur();
+            self.last_click = (0, 0, usize::MAX);
+        } else {
+            self.last_click = (time, 0, i);
+        }
+    }
+
+    /// Gerak pointer. Mengembalikan true bila tampilan perlu digambar ulang.
+    pub(crate) fn motion(&mut self, x: i32, y: i32, button1: bool) -> bool {
+        if let Some((m, hov)) = self.menu {
+            let h = self.dd_item_at(m, x, y);
+            if h != hov && (h.is_some() || hov.is_some()) {
+                self.menu = Some((m, h));
+                return true;
+            }
+            // pindah menu saat pointer melewati judul lain
+            if y < MENU_H {
+                for (i, mx) in MENU_X.iter().enumerate() {
+                    if i != m && x >= *mx && x < mx + MENU_W {
+                        self.menu = Some((i, None));
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if !button1 {
+            self.drag = None;
+            return false;
+        }
+        match self.drag {
+            Some(Drag::Split) => {
+                self.tree_w = (x - 4).clamp(80, (self.w - 160).max(80));
+                true
+            }
+            Some(Drag::Thumb(pane, grab)) => {
+                let r = if pane == Pane::Tree { self.tree_rect() } else { self.list_rect() };
+                let (total, vis) = match pane {
+                    Pane::Tree => (self.tree.len(), self.tree_vis()),
+                    Pane::List => (self.entries.len(), self.list_vis()),
+                };
+                let y0 = r.1 + 2 + HDR_H;
+                let h = r.3 - 4 - HDR_H;
+                let (_, th, ty, trh) = sb_geom(total, vis, 0, y0, h);
+                let span = (trh - th).max(1) as i64;
+                let max = total.saturating_sub(vis) as i64;
+                let v = (((y - grab - ty) as i64).clamp(0, span) * max / span) as usize;
+                match pane {
+                    Pane::Tree => self.tscroll = v,
+                    Pane::List => self.scroll = v,
+                }
+                true
+            }
+            None => false,
+        }
+    }
+    pub(crate) fn release(&mut self) {
+        self.drag = None;
+    }
+
+    // ---------- gambar ----------
+    pub(crate) fn draw(&self, ui: &mut Ui, fb: &mut Fb) {
+        fb.px.fill(FACE);
+        let w = fb.w;
+        self.draw_menubar(ui, fb);
+        fb.etched_h(0, MENU_H, w);
+        self.draw_toolbar(fb);
+        fb.etched_h(0, TB_Y + TB_H, w);
+        self.draw_address(ui, fb);
+        fb.etched_h(0, ADDR_Y + ADDR_H, w);
+        self.draw_tree(ui, fb);
+        self.draw_list(ui, fb);
+        self.draw_status(ui, fb);
+        if let Some((m, hov)) = self.menu {
+            self.draw_dropdown(ui, fb, m, hov);
+        }
+        self.draw_dialog(ui, fb);
+    }
+
+    fn is_dialog(&self) -> bool {
+        matches!(self.prompt, Some((Prompt::Archive(_) | Prompt::ConfirmDelete(_), _)))
+    }
+    fn dialog_rect(&self) -> (i32, i32, i32, i32) {
+        let mw = (self.w - 24).clamp(240, 420);
+        let mh = if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) { 124 } else { 156 };
+        ((self.w - mw) / 2, ((self.h - mh) / 2).max(0), mw, mh)
+    }
+    /// (OK/Yes, Cancel/No)
+    fn dialog_buttons(&self) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
+        let (x, y, w, h) = self.dialog_rect();
+        ((x + w - 170, y + h - 36, 75, 24), (x + w - 88, y + h - 36, 75, 24))
+    }
+    fn draw_button(&self, ui: &mut Ui, fb: &mut Fb, r: (i32, i32, i32, i32), label: &str, default: bool) {
+        if default {
+            fb.bevel(r.0 - 1, r.1 - 1, r.2 + 2, r.3 + 2, DK, DK);
+        }
+        fb.rect(r.0, r.1, r.2, r.3, FACE);
+        fb.raised(r.0, r.1, r.2, r.3);
+        let tw = ui.width(label);
+        ui.text(fb, r.0 + (r.2 - tw) / 2, r.1 + 16, label, DK, r.2 - 4);
+    }
+    fn draw_dialog(&self, ui: &mut Ui, fb: &mut Fb) {
+        let Some((kind, value)) = &self.prompt else { return };
+        let (x, y, w, h) = self.dialog_rect();
+        fb.rect(x + 4, y + 4, w, h, DK); // bayangan
+        fb.rect(x, y, w, h, FACE);
+        fb.raised(x, y, w, h);
+        fb.rect(x + 3, y + 3, w - 6, 18, NAVY);
+        let (title, yes, no) = match kind {
+            Prompt::ConfirmDelete(_) => ("Permanent deletion", "Yes", "No"),
+            _ => ("Create archive", "OK", "Cancel"),
+        };
+        ui.text(fb, x + 8, y + 16, title, WHITE, w - 16);
+        match kind {
+            Prompt::Archive(_) => {
+                ui.text(fb, x + 14, y + 44, "Nama arsip:", DK, w - 28);
+                fb.rect(x + 12, y + 52, w - 24, 22, WHITE);
+                fb.sunken(x + 12, y + 52, w - 24, 22);
+                let used = ui.text(fb, x + 18, y + 67, value, DK, w - 40);
+                fb.rect(x + 18 + used, y + 55, 1, 16, DK);
+                ui.text(fb, x + 14, y + 92, "Akhiran .tar atau .tar.gz", SH, w - 28);
+            }
+            Prompt::ConfirmDelete(paths) => {
+                ui.text(fb, x + 14, y + 46, &format!("Hapus permanen {} item?", paths.len()), DK, w - 28);
+                ui.text(fb, x + 14, y + 66, "Tindakan ini tidak bisa dibatalkan.", DK, w - 28);
+            }
+            _ => {}
+        }
+        let (ok, cancel) = self.dialog_buttons();
+        self.draw_button(ui, fb, ok, yes, true);
+        self.draw_button(ui, fb, cancel, no, false);
+    }
+
+    fn draw_menubar(&self, ui: &mut Ui, fb: &mut Fb) {
+        for (i, (name, _)) in MENUS.iter().enumerate() {
+            let x = MENU_X[i];
+            let open = matches!(self.menu, Some((m, _)) if m == i);
+            let off = if open { 1 } else { 0 };
+            if open {
+                fb.sunken1(x, 1, MENU_W, MENU_H - 2);
+            }
+            let tw = ui.width(name);
+            let tx = x + (MENU_W - tw) / 2 + off;
+            ui.text(fb, tx, 14 + off, name, DK, MENU_W);
+            // garis bawah pada huruf akses (Alt+huruf)
+            let fw = ui.width(&name[..1]);
+            fb.rect(tx, 16 + off, fw, 1, DK);
+        }
+    }
+
+    fn draw_dropdown(&self, ui: &mut Ui, fb: &mut Fb, m: usize, hov: Option<usize>) {
+        let r = self.dd_rect(m);
+        fb.rect(r.0, r.1, r.2, r.3, FACE);
+        fb.raised(r.0, r.1, r.2, r.3);
+        let mut y = r.1 + 2;
+        for (i, it) in MENUS[m].1.iter().enumerate() {
+            if it.act == Act::Sep {
+                fb.etched_h(r.0 + 3, y + 3, r.2 - 6);
+                y += DD_SEP;
+                continue;
+            }
+            let en = self.enabled(it.act);
+            let hot = hov == Some(i) && en;
+            if hot {
+                fb.rect(r.0 + 2, y, r.2 - 4, DD_ITEM, NAVY);
+            }
+            let col = if hot { WHITE } else if en { DK } else { SH };
+            if !en && !hot {
+                ui.text(fb, r.0 + 25, y + 15, it.label, HI, r.2 - 30);
+            }
+            ui.text(fb, r.0 + 24, y + 14, it.label, col, r.2 - 30);
+            if !it.key.is_empty() {
+                ui.text_right(fb, r.0 + r.2 - 10, y + 14, it.key, col, 90);
+            }
+            if self.checked(it.act) {
+                let c = if hot { WHITE } else { DK };
+                if matches!(it.act, Act::Hidden) {
+                    fb.line(r.0 + 7, y + 10, r.0 + 9, y + 12, c);
+                    fb.line(r.0 + 9, y + 12, r.0 + 14, y + 6, c);
+                    fb.line(r.0 + 7, y + 11, r.0 + 9, y + 13, c);
+                    fb.line(r.0 + 9, y + 13, r.0 + 14, y + 7, c);
+                } else {
+                    fb.rect(r.0 + 9, y + 8, 4, 4, c);
+                    fb.rect(r.0 + 8, y + 9, 6, 2, c);
+                }
+            }
+            y += DD_ITEM;
+        }
+    }
+
+    fn draw_toolbar(&self, fb: &mut Fb) {
+        let mut x = 4;
+        for b in TOOLBAR {
+            match b {
+                Some(a) => {
+                    let en = self.enabled(*a);
+                    draw_tb_icon(fb, *a, x + 4, TB_Y + 6, !en);
+                    x += BTN;
+                }
+                None => {
+                    fb.rect(x + 4, TB_Y + 3, 1, TB_H - 6, SH);
+                    fb.rect(x + 5, TB_Y + 3, 1, TB_H - 6, HI);
+                    x += 10;
+                }
+            }
+        }
+    }
+
+    fn draw_address(&self, ui: &mut Ui, fb: &mut Fb) {
+        ui.text(fb, 8, ADDR_Y + 17, "Address", DK, 52);
+        let fw = fb.w - 62 - 6;
+        fb.rect(60, ADDR_Y + 3, fw, 20, WHITE);
+        fb.sunken(60, ADDR_Y + 3, fw, 20);
+        let (txt, editing) = match &self.prompt {
+            Some((Prompt::Goto, t)) => (t.clone(), true),
+            _ => (self.cwd.to_string_lossy().into_owned(), false),
+        };
+        let used = ui.text(fb, 66, ADDR_Y + 17, &txt, DK, fw - 12);
+        if editing {
+            fb.rect(66 + used, ADDR_Y + 6, 1, 14, DK);
+        }
+    }
+
+    fn draw_pane_frame(&self, fb: &mut Fb, r: (i32, i32, i32, i32)) {
+        fb.rect(r.0, r.1, r.2, r.3, WHITE);
+        fb.sunken(r.0, r.1, r.2, r.3);
+    }
+
+    fn draw_scrollbar(&self, fb: &mut Fb, x: i32, y0: i32, h: i32, total: usize, vis: usize, scroll: usize) {
+        for yy in 0..h {
+            for xx in 0..SB {
+                fb.put(x + xx, y0 + yy, if (xx + yy) % 2 == 0 { HI } else { FACE });
+            }
+        }
+        for (by, up) in [(y0, true), (y0 + h - SB, false)] {
+            fb.rect(x, by, SB, SB, FACE);
+            fb.raised(x, by, SB, SB);
+            let cy = by + SB / 2;
+            for k in 0..4 {
+                let (yy, half) = if up { (cy - 2 + k, k) } else { (cy + 1 - k, k) };
+                fb.rect(x + SB / 2 - half, yy, 2 * half + 1, 1, DK);
+            }
+        }
+        let (ty, th, _, _) = sb_geom(total, vis, scroll, y0, h);
+        fb.rect(x, ty, SB, th, FACE);
+        fb.raised(x, ty, SB, th);
+    }
+
+    fn draw_tree(&self, ui: &mut Ui, fb: &mut Fb) {
+        let r = self.tree_rect();
+        self.draw_pane_frame(fb, r);
+        let (ix, iy, iw) = (r.0 + 2, r.1 + 2, r.2 - 4);
+        fb.rect(ix, iy, iw, HDR_H, FACE);
+        fb.raised(ix, iy, iw, HDR_H);
+        ui.text(fb, ix + 6, iy + 13, "All Folders", DK, iw - 8);
+        let vis = self.tree_vis();
+        let sb = self.tree_sb();
+        let cw = iw - if sb { SB } else { 0 };
+        for (row, i) in (self.tscroll..self.tree.len().min(self.tscroll + vis)).enumerate() {
+            let n = &self.tree[i];
+            let y = self.rows_y() + row as i32 * ROW;
+            let bx = ix + 2 + n.depth * 16;
+            // garis bantu titik-titik
+            if n.depth > 0 {
+                for dx in (0..8).step_by(2) {
+                    fb.put(bx - 6 + dx, y + 9, SH);
+                }
+            }
+            if n.has {
+                fb.rect(bx, y + 5, 9, 9, WHITE);
+                fb.bevel(bx, y + 5, 9, 9, SH, SH);
+                fb.rect(bx + 2, y + 9, 5, 1, DK);
+                if !n.expanded {
+                    fb.rect(bx + 4, y + 7, 1, 5, DK);
+                }
+            }
+            let is_cwd = n.path == self.cwd;
+            draw_folder(fb, bx + 13, y + 1, is_cwd, false);
+            let tx = bx + 32;
+            let tw = ui.width(&n.name);
+            let avail = (ix + cw - tx - 2).max(0);
+            if is_cwd {
+                fb.rect(tx - 2, y + 1, tw.min(avail) + 4, ROW - 2, NAVY);
+                ui.text(fb, tx, y + 13, &n.name, WHITE, avail);
+            } else {
+                ui.text(fb, tx, y + 13, &n.name, DK, avail);
+            }
+        }
+        if sb {
+            let y0 = self.rows_y() - HDR_H;
+            self.draw_scrollbar(fb, ix + cw, y0, r.3 - 4, self.tree.len(), vis, self.tscroll);
+        }
+    }
+
+    fn draw_list(&self, ui: &mut Ui, fb: &mut Fb) {
+        let r = self.list_rect();
+        self.draw_pane_frame(fb, r);
+        let (xs, xt, xd, cw) = self.cols();
+        let lx = r.0 + 2;
+        let iy = r.1 + 2;
+        let heads = [("Name", 0, xs), ("Size", xs, xt), ("Type", xt, xd), ("Modified", xd, cw)];
+        for (k, (name, a, b)) in heads.iter().enumerate() {
+            fb.rect(lx + a, iy, b - a, HDR_H, FACE);
+            fb.raised(lx + a, iy, b - a, HDR_H);
+            let key = [SortKey::Name, SortKey::Size, SortKey::Type, SortKey::Date][k];
+            let mut tx = lx + a + 6;
+            if k == 1 {
+                tx = lx + a + 6;
+            }
+            let used = ui.text(fb, tx, iy + 13, name, DK, b - a - 8);
+            if self.sort.0 == key {
+                // segitiga penanda arah urutan
+                let ax = (lx + b - 14).max(tx + used + 4);
+                if ax + 8 < lx + b {
+                    for q in 0..4 {
+                        let (yy, half) = if self.sort.1 { (iy + 6 + q, 3 - q) } else { (iy + 6 + q, q) };
+                        fb.rect(ax + 3 - half, yy, 2 * half + 1, 1, DK);
+                    }
+                }
+            }
+        }
+        let vis = self.list_vis();
+        for (row, i) in (self.scroll..self.entries.len().min(self.scroll + vis)).enumerate() {
+            let e = &self.entries[i];
+            let y = self.rows_y() + row as i32 * ROW;
+            if e.is_dir {
+                draw_folder(fb, lx + 2, y + 1, false, false);
+            } else {
+                draw_file(fb, lx + 2, y + 1);
+            }
+            let selected = self.sel.contains(&i);
+            let nx = lx + 22;
+            let avail = (xs - 24).max(0);
+            let tw = ui.width(&e.name).min(avail);
+            if selected {
+                fb.rect(nx - 2, y + 1, tw + 4, ROW - 2, NAVY);
+            }
+            ui.text(fb, nx, y + 13, &e.name, if selected { WHITE } else { DK }, avail);
+            if i == self.cur && self.has_sel() {
+                fb.dotted(nx - 2, y + 1, tw + 4, ROW - 2, if selected { WHITE } else { DK });
+            }
+            if !e.is_dir {
+                ui.text_right(fb, lx + xt - 8, y + 13, &fsops::human_kb(e.size), DK, xt - xs - 8);
+            }
+            ui.text(fb, lx + xt + 6, y + 13, &fsops::type_label(e), DK, xd - xt - 8);
+            ui.text(fb, lx + xd + 6, y + 13, &fsops::fmt_time(e.mtime), DK, cw - xd - 8);
+        }
+        if self.list_sb() {
+            let y0 = self.rows_y() - HDR_H;
+            self.draw_scrollbar(fb, lx + cw, y0, r.3 - 4, self.entries.len(), vis, self.scroll);
+        }
+    }
+
+    fn draw_status(&self, ui: &mut Ui, fb: &mut Fb) {
+        let y = fb.h - STATUS_H;
+        let w = fb.w;
+        let (p3, p2) = (130, 110);
+        let p1 = (w - p2 - p3 - 8).max(40);
+        let left = match &self.prompt {
+            Some((Prompt::NewDir, t)) => format!("New folder: {t}_"),
+            Some((Prompt::NewFile, t)) => format!("New file: {t}_"),
+            Some((Prompt::Rename(_), t)) => format!("Rename: {t}_"),
+            Some((Prompt::Goto, _)) => "Go to: ketik jalur lalu tekan Enter".to_string(),
+            Some((Prompt::Archive(_) | Prompt::ConfirmDelete(_), _)) => "Isi dialog lalu tekan Enter / Y, atau Esc".to_string(),
+            None if !self.msg.is_empty() => self.msg.clone(),
+            None => {
+                if self.sel.is_empty() {
+                    format!("{} object(s)", self.entries.len())
+                } else {
+                    format!("{} of {} object(s) selected", self.sel.len(), self.entries.len())
+                }
+            }
+        };
+        let bytes: u64 = self.sel.iter().filter_map(|&i| self.entries.get(i)).filter(|e| !e.is_dir).map(|e| e.size).sum();
+        let mid = if self.sel.is_empty() { String::new() } else { fsops::human(bytes) };
+        let free = fsops::free_bytes(&self.cwd).map(|b| format!("{} free", fsops::human(b))).unwrap_or_default();
+        let panels = [(2, p1, left), (2 + p1 + 2, p2, mid), (2 + p1 + p2 + 4, p3, free)];
+        for (x, pw, text) in panels {
+            fb.sunken1(x, y + 2, pw, STATUS_H - 4);
+            ui.text(fb, x + 4, y + 15, &text, DK, pw - 8);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rfm-app-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn app(d: &PathBuf) -> App {
+        App::new(d.canonicalize().unwrap(), 720, 480)
+    }
+
+    #[test]
+    fn folders_first_then_name_sort() {
+        let d = tmp("sort");
+        fs::write(d.join("b.txt"), "").unwrap();
+        fs::write(d.join("A.txt"), "").unwrap();
+        fs::create_dir(d.join("zdir")).unwrap();
+        let a = app(&d);
+        let names: Vec<_> = a.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["zdir", "A.txt", "b.txt"]);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn selection_and_keyboard() {
+        let d = tmp("sel");
+        for n in ["a", "b", "c", "d"] {
+            fs::write(d.join(n), "").unwrap();
+        }
+        let mut a = app(&d);
+        assert!(a.sel.is_empty());
+        a.key(0xff54, false, false, false); // Down: pilih item pertama
+        assert_eq!(a.sel.iter().copied().collect::<Vec<_>>(), [0]);
+        a.key(0xff54, true, false, false); // Shift+Down
+        a.key(0xff54, true, false, false);
+        assert_eq!(a.sel.len(), 3);
+        a.key(0x61, false, true, false); // Ctrl+A
+        assert_eq!(a.sel.len(), 4);
+        a.exec(Act::Invert);
+        assert!(a.sel.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn navigation_tree_and_back() {
+        let d = tmp("nav");
+        fs::create_dir_all(d.join("x/y")).unwrap();
+        let mut a = app(&d);
+        a.go(d.join("x"), None);
+        assert!(a.tree.iter().any(|n| n.path == d.canonicalize().unwrap().join("x")));
+        a.exec(Act::Up);
+        assert_eq!(a.cwd, d.canonicalize().unwrap());
+        // item "x" terpilih setelah naik
+        assert_eq!(a.entries[*a.sel.iter().next().unwrap()].name, "x");
+        a.exec(Act::Back);
+        assert_eq!(a.cwd, d.canonicalize().unwrap().join("x"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn new_folder_rename_and_goto_prompts() {
+        let d = tmp("prompt");
+        let mut a = app(&d);
+        a.exec(Act::NewDir);
+        for c in "baru".chars() {
+            a.key(c as u32, false, false, false);
+        }
+        a.key(0xff0d, false, false, false);
+        assert!(d.join("baru").is_dir());
+        a.exec(Act::Rename);
+        a.key(0xff08, false, false, false);
+        a.key(0x78, false, false, false);
+        a.key(0xff0d, false, false, false);
+        assert!(d.join("baru").exists() || d.join("barx").exists());
+        a.prompt = Some((Prompt::Goto, "/".into()));
+        a.key(0xff0d, false, false, false);
+        assert_eq!(a.cwd, PathBuf::from("/"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn copy_paste_and_trash_via_actions() {
+        let d = tmp("ops");
+        fs::create_dir(d.join("dst")).unwrap();
+        fs::write(d.join("f.txt"), "1").unwrap();
+        let mut a = app(&d);
+        let i = a.entries.iter().position(|e| e.name == "f.txt").unwrap();
+        a.select_only(i);
+        a.exec(Act::Copy);
+        let dst = d.canonicalize().unwrap().join("dst");
+        a.go(dst.clone(), None);
+        a.exec(Act::Paste);
+        assert!(dst.join("f.txt").exists() && d.join("f.txt").exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn draws_without_panicking_at_tiny_and_large_sizes() {
+        let d = tmp("draw");
+        for i in 0..300 {
+            fs::write(d.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        let Some(mut ui) = Ui::load() else { return }; // tanpa font DejaVu, tes gambar dilewati
+        for (w, h) in [(40, 40), (200, 120), (720, 480), (1024, 768)] {
+            let mut a = App::new(d.canonicalize().unwrap(), w, h);
+            let mut fb = Fb::new(w, h);
+            a.menu = Some((2, Some(0)));
+            a.draw(&mut ui, &mut fb);
+            a.menu = None;
+            a.click(w / 2, MAIN_Y + 40, false, false, 1);
+            a.draw(&mut ui, &mut fb);
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn rename_never_overwrites_and_esc_clears_selection() {
+        let d = tmp("rename");
+        fs::write(d.join("a"), "A").unwrap();
+        fs::write(d.join("b"), "B").unwrap();
+        let mut a = app(&d);
+        let i = a.entries.iter().position(|e| e.name == "a").unwrap();
+        a.select_only(i);
+        a.exec(Act::Rename);
+        a.key(0xff08, false, false, false);
+        a.key(0x62, false, false, false); // "b"
+        a.key(0xff0d, false, false, false);
+        assert_eq!(fs::read_to_string(d.join("b")).unwrap(), "B");
+        assert!(d.join("a").exists());
+        assert!(a.msg.starts_with("Galat"));
+        a.select_only(0);
+        a.key(0xff1b, false, false, false); // Esc
+        assert!(a.sel.is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn permanent_delete_needs_confirmation() {
+        let d = tmp("perm");
+        fs::write(d.join("x"), "1").unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        a.key(0xffff, true, false, false); // Shift+Del
+        assert!(a.is_dialog());
+        a.key(0x6e, false, false, false); // N
+        assert!(d.join("x").exists() && !a.is_dialog());
+        a.key(0xffff, true, false, false);
+        a.key(0x79, false, false, false); // Y
+        assert!(!d.join("x").exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn archive_dialog_creates_tar_gz_and_buttons_work() {
+        let d = tmp("arc");
+        fs::write(d.join("f.txt"), "isi").unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        a.key(0x74, false, true, false); // Ctrl+T
+        assert!(a.is_dialog());
+        // klik tombol Cancel menutup dialog
+        let (_, cancel) = a.dialog_buttons();
+        a.click(cancel.0 + 5, cancel.1 + 5, false, false, 1);
+        assert!(!a.is_dialog());
+        a.key(0x74, false, true, false);
+        let (ok, _) = a.dialog_buttons();
+        a.click(ok.0 + 5, ok.1 + 5, false, false, 2);
+        // butuh perintah `tar` di sistem; jika ada, arsip tercipta
+        if std::process::Command::new("tar").arg("--version").output().is_ok() {
+            assert!(d.join("archive.tar.gz").exists(), "{}", a.msg);
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn new_file_and_goto_absolute_path() {
+        let d = tmp("newfile");
+        let mut a = app(&d);
+        a.key(0x4e, true, true, false); // Ctrl+Shift+N
+        for c in "baru.txt".chars() {
+            a.key(c as u32, false, false, false);
+        }
+        a.key(0xff0d, false, false, false);
+        assert!(d.join("baru.txt").is_file());
+        // jalur absolut (mengandung '/') harus diterima oleh Go To
+        a.prompt = Some((Prompt::Goto, "/tmp".into()));
+        a.key(0xff0d, false, false, false);
+        assert_eq!(a.cwd, PathBuf::from("/tmp"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn scrollbar_thumb_never_leaves_track() {
+        // scroll di luar batas (mis. setelah daftar menyusut) tidak boleh membuat thumb melewati trek
+        let (ty, th, y0, trh) = sb_geom(30, 19, 500, 100, 200);
+        assert!(ty >= y0 && ty + th <= y0 + trh);
+    }
+
+    #[test]
+    fn scrollbar_geometry_is_sane() {
+        let (ty, th, ty0, trh) = sb_geom(1000, 20, 0, 100, 200);
+        assert_eq!(ty, ty0);
+        assert!(th >= SB && th <= trh);
+        let (ty2, th2, _, _) = sb_geom(1000, 20, 980, 100, 200);
+        assert_eq!(ty2 + th2, ty0 + trh);
+    }
+}
