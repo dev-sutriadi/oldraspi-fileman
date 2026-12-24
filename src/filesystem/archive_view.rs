@@ -36,21 +36,22 @@ fn take_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
     Some(tok)
 }
 
+/// Detik sejak epoch dari tanggal/jam yang dicetak `tar -tv`. Dihitung sendiri (anggap UTC) agar tidak
+/// memakai mktime, yang menarik kunci tz dari libc; selisih zona waktu tidak penting untuk kolom Modified.
 fn parse_time(date: &str, time: &str) -> i64 {
-    let d: Vec<i32> = date.split('-').filter_map(|v| v.parse().ok()).collect();
-    let t: Vec<i32> = time.split(':').filter_map(|v| v.parse().ok()).collect();
+    let d: Vec<i64> = date.split('-').filter_map(|v| v.parse().ok()).collect();
+    let t: Vec<i64> = time.split(':').filter_map(|v| v.parse().ok()).collect();
     if d.len() != 3 || t.len() < 2 {
         return 0;
     }
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = d[0] - 1900;
-    tm.tm_mon = d[1] - 1;
-    tm.tm_mday = d[2];
-    tm.tm_hour = t[0];
-    tm.tm_min = t[1];
-    tm.tm_sec = t.get(2).copied().unwrap_or(0);
-    tm.tm_isdst = -1;
-    unsafe { libc::mktime(&mut tm) as i64 }
+    // hari sejak 1970-01-01 (algoritma days_from_civil)
+    let (y, m, day) = (if d[1] <= 2 { d[0] - 1 } else { d[0] }, d[1], d[2]);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + t[0] * 3600 + t[1] * 60 + t.get(2).copied().unwrap_or(0)
 }
 
 fn normalize(name: &str) -> String {
@@ -271,6 +272,8 @@ mod tests {
     fn parses_gnu_and_busybox_lines() {
         let g = parse_tar_line("-rw-r--r-- user/group       123 2026-12-23 10:00 dir/file name.txt").unwrap();
         assert_eq!((g.path.as_str(), g.is_dir, g.size), ("dir/file name.txt", false, 123));
+        assert_eq!(parse_time("1970-01-02", "00:00:01"), 86_401);
+        assert_eq!(parse_time("2026-12-23", "10:00"), 1_798_020_000);
         assert!(g.mtime > 0);
         let b = parse_tar_line("drwxr-xr-x 1000/1000          0 2026-12-23 10:00:01 ./dir/").unwrap();
         assert_eq!((b.path.as_str(), b.is_dir), ("dir", true));

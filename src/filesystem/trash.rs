@@ -95,11 +95,6 @@ fn origin_in(root: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
     Some(pct_decode(line.trim()))
 }
 
-/// Lokasi asal berkas yang ada di Trash (dari berkas .trashinfo).
-pub fn trash_origin(item: &Path) -> Option<PathBuf> {
-    origin_in(&trash_dir(), item.file_name()?)
-}
-
 fn restore_in(root: &Path, item: &Path) -> io::Result<PathBuf> {
     let name = item.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "bukan item Trash"))?;
     if item.parent() != Some(root.join("files").as_path()) {

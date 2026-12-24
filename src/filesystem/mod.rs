@@ -14,7 +14,7 @@ pub use archive_view::{archive_children, cleanup_temp, extract_archive, extract_
 pub use info::{ext_of, free_bytes, fmt_time, has_subdirs, human_kb, subdirs, type_label};
 pub use listing::{list_dir, Entry};
 pub use operations::{copy_recursive, paste, remove_permanently};
-pub use trash::{empty_trash, ensure_trash_dirs, purge_from_trash, restore_from_trash, trash, trash_files_dir, trash_origin};
+pub use trash::{empty_trash, ensure_trash_dirs, purge_from_trash, restore_from_trash, trash, trash_files_dir};
 pub use util::{human, open};
 
 #[cfg(test)]
