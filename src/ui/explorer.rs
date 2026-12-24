@@ -1,6 +1,6 @@
 //! Status aplikasi dan tampilan gaya Explorer Windows NT 4: menu, toolbar, address bar,
 //! pohon folder, daftar rinci berkolom, scrollbar, dan status bar.
-use super::icons::{draw_file, draw_folder, draw_tb_icon};
+use super::icons::{draw_archive, draw_file, draw_folder, draw_tb_icon};
 use super::render::*;
 use crate::filesystem::{self as fsops, ArcEntry, Entry};
 use std::collections::{BTreeSet, HashSet};
@@ -112,7 +112,7 @@ const MENUS: [(&str, &[Item]); 4] = [("File", FILE_M), ("Edit", EDIT_M), ("View"
 /// Nama folder tujuan ekstrak bawaan: nama arsip tanpa akhiran tar.
 fn archive_stem(name: &str) -> String {
     let l = name.to_ascii_lowercase();
-    for ext in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".tar"] {
+    for ext in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".tar", ".zip"] {
         if l.ends_with(ext) {
             let n = &name[..name.len() - ext.len()];
             return if n.is_empty() { "hasil".into() } else { n.to_string() };
@@ -1371,7 +1371,7 @@ impl App {
             Prompt::NewDir => ("New Folder", "Nama folder:", "Tekan Enter untuk membuat", "OK", "Cancel"),
             Prompt::NewFile => ("New File", "Nama berkas:", "Tekan Enter untuk membuat", "OK", "Cancel"),
             Prompt::Rename(_) => ("Rename", "Nama baru:", "Nama yang sudah ada tidak ditimpa", "OK", "Cancel"),
-            Prompt::Archive(_) => ("Create archive", "Nama arsip:", "Akhiran .tar atau .tar.gz", "OK", "Cancel"),
+            Prompt::Archive(_) => ("Create archive", "Nama arsip:", "Akhiran .tar .tgz .tar.bz2 .tar.xz .zip", "OK", "Cancel"),
             Prompt::Extract(..) => ("Extract", "Folder tujuan:", "Relatif ke folder arsip, atau jalur absolut", "OK", "Cancel"),
             Prompt::Goto => ("", "", "", "OK", "Cancel"),
         };
@@ -1600,6 +1600,8 @@ impl App {
             let y = self.rows_y() + row as i32 * ROW;
             if e.is_dir {
                 draw_folder(fb, lx + 2, y + 1, false, false);
+            } else if fsops::is_archive_name(&e.name) {
+                draw_archive(fb, lx + 2, y + 1);
             } else {
                 draw_file(fb, lx + 2, y + 1);
             }
@@ -1954,6 +1956,40 @@ mod tests {
         // Extract dari folder biasa untuk berkas arsip yang dipilih
         a.select_only(a.cur);
         assert!(a.enabled(Act::Extract));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn create_browse_and_extract_zip_from_the_ui() {
+        let have = |c: &str| std::process::Command::new(c).arg("-h").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok();
+        if !have("zip") || !have("unzip") {
+            return;
+        }
+        let d = tmp("zipui");
+        fs::create_dir(d.join("berkas")).unwrap();
+        fs::write(d.join("berkas/isi.txt"), "halo").unwrap();
+        fs::write(d.join("catatan.txt"), "c").unwrap();
+        let mut a = app(&d);
+        a.sel = (0..a.entries.len()).collect();
+        a.exec(Act::Archive);
+        a.prompt.as_mut().unwrap().1 = "paket.zip".into();
+        a.finish_prompt();
+        assert!(d.join("paket.zip").exists(), "{}", a.msg);
+        let i = a.entries.iter().position(|e| e.name == "paket.zip").unwrap();
+        a.select_only(i);
+        assert_eq!(crate::filesystem::type_label(&a.entries[i]), "ZIP Archive");
+        a.open_cur();
+        assert!(a.arc.is_some(), "{}", a.msg);
+        assert_eq!(a.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["berkas", "catatan.txt"]);
+        a.select_only(0);
+        a.open_cur();
+        assert_eq!(a.entries[0].name, "isi.txt");
+        a.up();
+        a.sel.clear();
+        a.exec(Act::Extract);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "paket");
+        a.finish_prompt();
+        assert_eq!(fs::read_to_string(d.join("paket/berkas/isi.txt")).unwrap(), "halo", "{}", a.msg);
         let _ = fs::remove_dir_all(d);
     }
 

@@ -9,7 +9,7 @@ mod operations;
 mod trash;
 mod util;
 
-pub use archive::{create_archive, create_tar};
+pub use archive::create_archive;
 pub use archive_view::{archive_children, cleanup_temp, extract_archive, extract_member_temp, is_archive_name, list_archive, ArcEntry};
 pub use info::{ext_of, free_bytes, fmt_time, has_subdirs, human_kb, subdirs, type_label};
 pub use listing::{list_dir, Entry};

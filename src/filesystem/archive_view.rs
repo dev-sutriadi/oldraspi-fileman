@@ -1,5 +1,6 @@
 //! Membaca isi arsip TAR (tar, tar.gz, tgz, tar.bz2, tar.xz) lewat perintah sistem `tar`
-//! (BusyBox atau GNU) supaya arsip bisa dijelajahi seperti folder dan diekstrak. Tanpa pustaka tambahan.
+//! (BusyBox atau GNU) dan ZIP lewat pembaca central directory sendiri + perintah `unzip`,
+//! supaya arsip bisa dijelajahi seperti folder dan diekstrak. Tanpa pustaka tambahan.
 use super::Entry;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
@@ -22,7 +23,7 @@ pub struct ArcEntry {
 
 pub fn is_archive_name(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
-    [".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"].iter().any(|e| l.ends_with(e))
+    [".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".zip"].iter().any(|e| l.ends_with(e))
 }
 
 fn take_token<'a>(rest: &mut &'a str) -> Option<&'a str> {
@@ -44,14 +45,157 @@ fn parse_time(date: &str, time: &str) -> i64 {
     if d.len() != 3 || t.len() < 2 {
         return 0;
     }
-    // hari sejak 1970-01-01 (algoritma days_from_civil)
-    let (y, m, day) = (if d[1] <= 2 { d[0] - 1 } else { d[0] }, d[1], d[2]);
+    epoch(d[0], d[1], d[2], t[0], t[1], t.get(2).copied().unwrap_or(0))
+}
+
+/// Detik sejak epoch dari tanggal sipil (algoritma days_from_civil), dianggap UTC.
+fn epoch(year: i64, month: i64, day: i64, h: i64, mi: i64, sec: i64) -> i64 {
+    let (y, m) = (if month <= 2 { year - 1 } else { year }, month);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    days * 86_400 + t[0] * 3600 + t[1] * 60 + t.get(2).copied().unwrap_or(0)
+    days * 86_400 + h * 3600 + mi * 60 + sec
+}
+
+fn is_zip(path: &Path) -> bool {
+    path.to_string_lossy().to_ascii_lowercase().ends_with(".zip")
+}
+
+fn le16(b: &[u8], o: usize) -> usize {
+    u16::from_le_bytes([b[o], b[o + 1]]) as usize
+}
+fn le32(b: &[u8], o: usize) -> u64 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64
+}
+
+/// Isi `link` untuk entri symlink di zip (target tersimpan di data, bukan di central directory).
+const ZIP_SYMLINK: &str = "(symlink)";
+
+/// Mengurai central directory ZIP dari byte `tail` (akhir berkas) dan `cd` (central directory).
+fn parse_zip_central(cd: &[u8], count: usize) -> io::Result<Vec<ArcEntry>> {
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "central directory zip rusak");
+    let mut out = Vec::with_capacity(count.min(MAX_ENTRIES));
+    let mut o = 0usize;
+    while o + 46 <= cd.len() && out.len() < count {
+        if le32(cd, o) != 0x0201_4b50 {
+            return Err(bad());
+        }
+        let made_by = le16(cd, o + 4);
+        let flags = le16(cd, o + 8);
+        let (time, date) = (le16(cd, o + 12) as i64, le16(cd, o + 14) as i64);
+        let size = le32(cd, o + 24);
+        let (nl, el, cl) = (le16(cd, o + 28), le16(cd, o + 30), le16(cd, o + 32));
+        let ext = le32(cd, o + 38);
+        let name_end = o + 46 + nl;
+        if name_end + el + cl > cd.len() {
+            return Err(bad());
+        }
+        let raw = String::from_utf8_lossy(&cd[o + 46..name_end]).replace('\\', "/");
+        let unix = made_by >> 8 == 3;
+        let mode = (ext >> 16) as u32;
+        let symlink = unix && mode & 0o170_000 == 0o120_000;
+        let path = normalize(&raw);
+        if out.len() >= MAX_ENTRIES {
+            return Err(io::Error::other("arsip terlalu besar untuk dijelajahi"));
+        }
+        let _ = flags;
+        if !path.is_empty() && path != "." {
+            out.push(ArcEntry {
+                is_dir: raw.ends_with('/') || (unix && mode & 0o170_000 == 0o040_000),
+                size,
+                mtime: epoch(((date >> 9) & 0x7f) + 1980, ((date >> 5) & 0xf).max(1), (date & 0x1f).max(1), time >> 11, (time >> 5) & 0x3f, (time & 0x1f) * 2),
+                link: symlink.then(|| ZIP_SYMLINK.to_string()),
+                path,
+            });
+        }
+        o = name_end + el + cl;
+    }
+    Ok(out)
+}
+
+fn list_zip(path: &Path) -> io::Result<Vec<ArcEntry>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let tail_len = len.min(65_557);
+    f.seek(SeekFrom::Start(len - tail_len))?;
+    let mut tail = vec![0u8; tail_len as usize];
+    f.read_exact(&mut tail)?;
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "bukan berkas zip yang valid");
+    let eocd = (0..tail.len().saturating_sub(21)).rev().find(|&i| le32(&tail, i) == 0x0605_4b50).ok_or_else(bad)?;
+    let count = le16(&tail, eocd + 10);
+    let (cd_size, cd_off) = (le32(&tail, eocd + 12), le32(&tail, eocd + 16));
+    if count == 0xffff || cd_size == 0xffff_ffff || cd_off == 0xffff_ffff {
+        return Err(io::Error::other("zip64 belum didukung"));
+    }
+    if count == 0 {
+        return Ok(vec![]);
+    }
+    if cd_size > 64 * 1024 * 1024 || cd_off + cd_size > len {
+        return Err(bad());
+    }
+    f.seek(SeekFrom::Start(cd_off))?;
+    let mut cd = vec![0u8; cd_size as usize];
+    f.read_exact(&mut cd)?;
+    parse_zip_central(&cd, count)
+}
+
+/// Pola untuk `unzip`: tiap anggota yang diminta, ditambah `anggota/*` hanya bila itu folder
+/// (pola yang tidak cocok membuat unzip menolak seluruh perintah).
+fn zip_patterns(all: &[ArcEntry], members: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in members {
+        let prefix = format!("{m}/");
+        let is_dir = all.iter().any(|e| (e.path == *m && e.is_dir) || e.path.starts_with(&prefix));
+        if all.iter().any(|e| e.path == *m && !e.is_dir) {
+            out.push(unzip_escape(m));
+        }
+        if is_dir {
+            out.push(unzip_escape(&format!("{m}/")));
+            out.push(format!("{}/*", unzip_escape(m)));
+        }
+    }
+    out
+}
+
+/// Pola glob `unzip` harus di-escape agar nama berisi `*?[` dibaca apa adanya.
+fn unzip_escape(m: &str) -> String {
+    let mut o = String::with_capacity(m.len());
+    for c in m.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+fn run_unzip(archive: &Path, dest: &Path, members: &[String]) -> io::Result<()> {
+    let mut cmd = Command::new("unzip");
+    cmd.arg("-o").arg("-q").arg(archive);
+    if !members.is_empty() {
+        for pat in members {
+            if pat.starts_with('-') {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "nama anggota zip diawali '-' tidak didukung"));
+            }
+            cmd.arg(pat);
+        }
+    }
+    let out = match cmd.arg("-d").arg(dest).stdin(Stdio::null()).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(io::Error::other("perintah unzip tidak terpasang (apk add unzip)")),
+        Err(e) => return Err(e),
+    };
+    // kode 1 = peringatan (mis. pola folder tak cocok); selebihnya galat
+    match out.status.code() {
+        Some(0) | Some(1) => Ok(()),
+        _ => {
+            let msg = String::from_utf8_lossy(&out.stderr);
+            Err(io::Error::other(msg.lines().next().unwrap_or("unzip gagal").to_string()))
+        }
+    }
 }
 
 fn normalize(name: &str) -> String {
@@ -94,6 +238,9 @@ pub fn parse_tar_line(line: &str) -> Option<ArcEntry> {
 }
 
 pub fn list_archive(path: &Path) -> io::Result<Vec<ArcEntry>> {
+    if is_zip(path) {
+        return list_zip(path);
+    }
     let mut child = Command::new("tar")
         .arg("-tvf")
         .arg(path)
@@ -166,7 +313,7 @@ fn safe_member(p: &str) -> bool {
 /// Menolak arsip yang jalur atau target link-nya keluar dari folder tujuan.
 fn check_safe(all: &[ArcEntry]) -> io::Result<()> {
     for e in all {
-        let link_bad = e.link.as_deref().map(|t| !safe_member(t)).unwrap_or(false);
+        let link_bad = e.link.as_deref().map(|t| t == ZIP_SYMLINK || !safe_member(t)).unwrap_or(false);
         if !safe_member(&e.path) || link_bad {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -180,6 +327,13 @@ fn check_safe(all: &[ArcEntry]) -> io::Result<()> {
 /// Anggota arsip yang dibuat dengan `tar -C dir .` bernama "./x"; nama di tampilan sudah tanpa "./",
 /// jadi coba tanpa lalu dengan awalan "./".
 fn run_extract(archive: &Path, dest: &Path, members: &[String]) -> io::Result<()> {
+    if is_zip(archive) {
+        let patterns = zip_patterns(&list_archive(archive)?, members);
+        if patterns.is_empty() && !members.is_empty() {
+            return Err(io::Error::other("anggota tidak ditemukan di arsip"));
+        }
+        return run_unzip(archive, dest, &patterns);
+    }
     match run_extract_raw(archive, dest, members) {
         Ok(()) => Ok(()),
         Err(e) if members.is_empty() => Err(e),
@@ -288,7 +442,7 @@ mod tests {
         for n in ["a.tar", "A.TAR.GZ", "x.tgz", "y.tar.bz2", "z.tar.xz"] {
             assert!(is_archive_name(n), "{n}");
         }
-        assert!(!is_archive_name("a.zip") && !is_archive_name("targz") && !is_archive_name("notes.txt"));
+        assert!(is_archive_name("a.ZIP") && !is_archive_name("a.zipx") && !is_archive_name("targz") && !is_archive_name("notes.txt"));
     }
 
     fn sample() -> Vec<ArcEntry> {
@@ -335,6 +489,70 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "isi b");
         cleanup_temp();
         let _ = fs::remove_dir_all(d);
+    }
+
+    fn have(cmd: &str) -> bool {
+        Command::new(cmd).arg("-h").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
+    }
+
+    #[test]
+    fn zip_list_extract_and_open_member() {
+        if !have("zip") || !have("unzip") {
+            return;
+        }
+        let d = tmp("zip");
+        fs::create_dir_all(d.join("src/inner")).unwrap();
+        fs::write(d.join("src/top.txt"), "atas").unwrap();
+        fs::write(d.join("src/inner/deep [1].txt"), "dalam").unwrap();
+        assert!(Command::new("zip").current_dir(&d).args(["-q", "-r", "p.zip", "src"]).status().unwrap().success());
+        let all = list_zip_for_test(&d.join("p.zip"));
+        assert!(all.iter().any(|e| e.path == "src/top.txt" && e.size == 4 && !e.is_dir && e.mtime > 1_600_000_000));
+        assert!(all.iter().any(|e| e.path == "src/inner" && e.is_dir));
+        let root = archive_children(&all, "");
+        assert_eq!(root.iter().map(|e| (e.name.as_str(), e.is_dir)).collect::<Vec<_>>(), [("src", true)]);
+        // ekstrak semua
+        extract_archive(&d.join("p.zip"), &d.join("all"), &[]).unwrap();
+        assert_eq!(fs::read_to_string(d.join("all/src/inner/deep [1].txt")).unwrap(), "dalam");
+        // ekstrak sebagian: satu berkas (nama berisi [ ] tidak dianggap pola) dan satu folder
+        extract_archive(&d.join("p.zip"), &d.join("one"), &["src/inner/deep [1].txt".into()]).unwrap();
+        assert!(d.join("one/src/inner/deep [1].txt").exists() && !d.join("one/src/top.txt").exists());
+        extract_archive(&d.join("p.zip"), &d.join("dir"), &["src/inner".into()]).unwrap();
+        assert!(d.join("dir/src/inner/deep [1].txt").exists() && !d.join("dir/src/top.txt").exists());
+        // tujuan berisi ditolak
+        assert_eq!(extract_archive(&d.join("p.zip"), &d.join("all"), &[]).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        // buka satu berkas lewat folder sementara
+        let p = extract_member_temp(&d.join("p.zip"), "src/top.txt").unwrap();
+        assert_eq!(fs::read_to_string(p).unwrap(), "atas");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    fn list_zip_for_test(p: &Path) -> Vec<ArcEntry> {
+        list_archive(p).unwrap()
+    }
+
+    #[test]
+    fn zip_with_symlink_is_refused_and_bad_zip_is_an_error() {
+        if !have("zip") || !have("unzip") {
+            return;
+        }
+        let d = tmp("zipsym");
+        fs::write(d.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink("/etc", d.join("ln")).unwrap();
+        assert!(Command::new("zip").current_dir(&d).args(["-q", "-y", "s.zip", "f", "ln"]).status().unwrap().success());
+        let all = list_archive(&d.join("s.zip")).unwrap();
+        assert!(all.iter().any(|e| e.path == "ln" && e.link.is_some()));
+        assert_eq!(extract_archive(&d.join("s.zip"), &d.join("o"), &[]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(!d.join("o/ln").exists());
+        fs::write(d.join("rusak.zip"), "bukan zip sama sekali, hanya teks panjang").unwrap();
+        assert!(list_archive(&d.join("rusak.zip")).is_err());
+        fs::write(d.join("kosong.zip"), b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+        assert!(list_archive(&d.join("kosong.zip")).unwrap().is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn unzip_patterns_are_escaped() {
+        assert_eq!(unzip_escape("a[1]*?.txt"), "a\\[1\\]\\*\\?.txt");
     }
 
     #[test]

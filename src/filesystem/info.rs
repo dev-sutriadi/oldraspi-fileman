@@ -67,6 +67,7 @@ pub fn type_label(e: &Entry) -> String {
     } else {
         match ext_of(&e.name) {
             "" => "File".into(),
+            x if super::is_archive_name(&e.name) => format!("{} Archive", x.to_uppercase()),
             x => format!("{} File", x.to_uppercase()),
         }
     }
@@ -98,6 +99,10 @@ mod tests {
         assert_eq!(type_label(&e), "PNG File");
         let d = Entry { name: "d".into(), lname: "d".into(), is_dir: true, size: 0, mtime: 0 };
         assert_eq!(type_label(&d), "File Folder");
+        let z = Entry { name: "a.zip".into(), lname: "a.zip".into(), is_dir: false, size: 1, mtime: 0 };
+        assert_eq!(type_label(&z), "ZIP Archive");
+        let t = Entry { name: "a.tar.gz".into(), lname: "a.tar.gz".into(), is_dir: false, size: 1, mtime: 0 };
+        assert_eq!(type_label(&t), "GZ Archive");
     }
 
     #[test]
