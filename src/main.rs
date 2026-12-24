@@ -103,6 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (x, y) = (b.event_x as i32, b.event_y as i32);
                     match b.detail {
                         1 => app.click(x, y, st & 1 != 0, st & 4 != 0, b.time),
+                        3 => app.right_click(x, y),
                         4 => app.wheel(x, true),
                         5 => app.wheel(x, false),
                         _ => {}
@@ -136,7 +137,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 reload_at = Some(Instant::now() + Duration::from_millis(150)); // gabung kejadian beruntun
             }
         }
-        if reload_at.is_some_and(|t| Instant::now() >= t) {
+        if app.busy() {
+            dirty |= app.tick();
+        }
+        // selama menyalin, muat ulang daftar ditunda sampai pekerjaan selesai
+        if !app.busy() && reload_at.is_some_and(|t| Instant::now() >= t) {
             reload_at = None;
             app.reload_keep();
             dirty = true;
@@ -158,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             libc::pollfd { fd: xfd, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: watcher.as_ref().map_or(-1, |w| w.fd()), events: libc::POLLIN, revents: 0 },
         ];
-        let timeout = reload_at.map_or(-1, |t| t.saturating_duration_since(Instant::now()).as_millis().clamp(1, 1000) as i32);
+        let timeout = if app.busy() { 0 } else { reload_at.map_or(-1, |t| t.saturating_duration_since(Instant::now()).as_millis().clamp(1, 1000) as i32) };
         unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
     }
     filesystem::cleanup_temp();

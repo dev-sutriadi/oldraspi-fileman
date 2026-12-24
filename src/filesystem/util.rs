@@ -7,8 +7,13 @@ use std::process::{Command, Stdio};
 enum Handler {
     TextEditor,
     PictureViewer,
+    PdfViewer,
+    AudioPlayer,
     DesktopDefault,
 }
+
+/// Format suara yang dibuka `rplay`.
+const AUDIO: [&str; 10] = ["mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac", "wma", "mid"];
 
 fn handler_for(path: &Path) -> io::Result<Handler> {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -33,6 +38,13 @@ fn handler_for(path: &Path) -> io::Result<Handler> {
     // Supported by oldraspi-picture-viewer (JPEG, PNG, BMP and GIF).
     if ["jpg", "jpeg", "png", "bmp", "gif"].contains(&ext.as_str()) {
         return Ok(Handler::PictureViewer);
+    }
+
+    if ext == "pdf" {
+        return Ok(Handler::PdfViewer);
+    }
+    if AUDIO.contains(&ext.as_str()) {
+        return Ok(Handler::AudioPlayer);
     }
 
     // Common text files without a useful extension.
@@ -80,27 +92,107 @@ fn open_with_desktop_default(path: &Path) -> io::Result<()> {
     spawn_detached(&opener, path)
 }
 
-/// Open files through the project's application associations.
-/// Text goes to rpad, supported images to the project picture viewer,
-/// and other formats to the desktop default application.
+/// Jalankan `program` dengan `path`; bila programnya belum terpasang, pakai aplikasi bawaan desktop.
+fn spawn_or_desktop(program: &str, path: &Path) -> io::Result<()> {
+    match spawn_detached(program, path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => open_with_desktop_default(path),
+        Err(error) => Err(error),
+    }
+}
+
+/// Tempat asosiasi buatan pengguna: `~/.config/rfm/apps.conf`, baris `ekstensi=perintah`.
+fn assoc_file() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(base.join("rfm").join("apps.conf"))
+}
+
+fn ext_key(path: &Path) -> Option<String> {
+    path.extension().and_then(|s| s.to_str()).map(|e| e.to_ascii_lowercase()).filter(|e| !e.is_empty())
+}
+
+/// Perintah pilihan pengguna untuk jenis berkas ini, bila ada.
+pub fn user_command(path: &Path) -> Option<String> {
+    let ext = ext_key(path)?;
+    let text = std::fs::read_to_string(assoc_file()?).ok()?;
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, v)| k.trim().eq_ignore_ascii_case(&ext) && !v.trim().is_empty())
+        .map(|(_, v)| v.trim().to_string())
+}
+
+/// Jadikan `cmdline` aplikasi bawaan untuk ekstensi berkas ini (menggantikan pilihan lama).
+pub fn remember_command(path: &Path, cmdline: &str) -> io::Result<()> {
+    let ext = ext_key(path).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "berkas tanpa ekstensi"))?;
+    let file = assoc_file().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "folder konfigurasi tidak ada"))?;
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut out: Vec<String> = old
+        .lines()
+        .filter(|l| l.split_once('=').map(|(k, _)| !k.trim().eq_ignore_ascii_case(&ext)).unwrap_or(true))
+        .map(String::from)
+        .collect();
+    out.push(format!("{ext}={}", cmdline.trim()));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("conf.tmp");
+    std::fs::write(&tmp, out.join("\n") + "\n")?;
+    std::fs::rename(tmp, file)
+}
+
+/// Nama program yang dipakai untuk membuka berkas ini bila pengguna tidak memilih lain (isi awal dialog Open With).
+pub fn default_command(path: &Path) -> String {
+    if let Some(c) = user_command(path) {
+        return c;
+    }
+    match handler_for(path).unwrap_or(Handler::DesktopDefault) {
+        Handler::TextEditor => "rpad".into(),
+        Handler::PictureViewer => std::env::var("RFM_IMAGE_VIEWER").unwrap_or_else(|_| "rpv".into()),
+        Handler::PdfViewer => std::env::var("RFM_PDF_VIEWER").unwrap_or_else(|_| "rpdf".into()),
+        Handler::AudioPlayer => std::env::var("RFM_PLAYER").unwrap_or_else(|_| "rplay".into()),
+        Handler::DesktopDefault => std::env::var("RFM_OPENER").unwrap_or_else(|_| "xdg-open".into()),
+    }
+}
+
+/// Buka `path` dengan perintah yang diketik pengguna (program dan argumen dipisah spasi; tanpa shell).
+pub fn open_with(path: &Path, cmdline: &str) -> io::Result<()> {
+    let mut parts = cmdline.split_whitespace();
+    let program = parts.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "perintah kosong"))?;
+    let mut child = Command::new(program)
+        .args(parts)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| if e.kind() == io::ErrorKind::NotFound { io::Error::new(e.kind(), format!("{program} tidak ditemukan")) } else { e })?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Open files through the application associations: first the user's choice (apps.conf), then the project's
+/// defaults. Text goes to rpad, images to rpv, PDF to rpdf, audio to rplay, and the rest to the desktop default.
 pub fn open(path: &Path) -> io::Result<()> {
+    if let Some(cmd) = user_command(path) {
+        match open_with(path, &cmd) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {} // programnya hilang: pakai bawaan
+            Err(e) => return Err(e),
+        }
+    }
     match handler_for(path)? {
         Handler::TextEditor => {
             // Keep the project association deterministic: text files always open in RPad.
             spawn_detached("rpad", path)
         }
-        Handler::PictureViewer => {
-            let viewer = std::env::var("RFM_IMAGE_VIEWER")
-                .unwrap_or_else(|_| "rpv".into());
-            match spawn_detached(&viewer, path) {
-                Ok(()) => Ok(()),
-                // Keep image opening usable before the project viewer is installed.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    open_with_desktop_default(path)
-                }
-                Err(error) => Err(error),
-            }
-        }
+        Handler::PictureViewer => spawn_or_desktop(&std::env::var("RFM_IMAGE_VIEWER").unwrap_or_else(|_| "rpv".into()), path),
+        Handler::PdfViewer => spawn_or_desktop(&std::env::var("RFM_PDF_VIEWER").unwrap_or_else(|_| "rpdf".into()), path),
+        Handler::AudioPlayer => spawn_or_desktop(&std::env::var("RFM_PLAYER").unwrap_or_else(|_| "rplay".into()), path),
         Handler::DesktopDefault => open_with_desktop_default(path),
     }
 }
@@ -138,10 +230,42 @@ mod tests {
     }
 
     #[test]
+    fn pdf_and_audio_have_their_own_handlers() {
+        assert_eq!(handler_for(Path::new("laporan.PDF")).unwrap(), Handler::PdfViewer);
+        for n in ["a.mp3", "b.OGG", "c.flac", "d.wav", "e.opus", "f.m4a"] {
+            assert_eq!(handler_for(Path::new(n)).unwrap(), Handler::AudioPlayer, "{n}");
+        }
+    }
+
+    #[test]
+    fn user_choice_is_saved_replaced_and_preferred() {
+        let d = std::env::temp_dir().join(format!("rfm-assoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::env::set_var("XDG_CONFIG_HOME", &d);
+        let f = Path::new("/tmp/x/Buku.PDF");
+        assert_eq!(user_command(f), None);
+        assert_eq!(default_command(f), "rpdf");
+        remember_command(f, "evince --fullscreen").unwrap();
+        assert_eq!(user_command(Path::new("lain.pdf")).as_deref(), Some("evince --fullscreen"));
+        assert_eq!(default_command(f), "evince --fullscreen");
+        remember_command(Path::new("a.mp3"), "mpv").unwrap();
+        remember_command(f, "zathura").unwrap(); // menggantikan, bukan menambah
+        let text = std::fs::read_to_string(d.join("rfm/apps.conf")).unwrap();
+        assert_eq!(text.lines().filter(|l| l.starts_with("pdf=")).count(), 1);
+        assert!(text.contains("mp3=mpv") && text.contains("pdf=zathura"));
+        assert_eq!(remember_command(Path::new("Makefile"), "x").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        // program yang tidak ada memberi galat NotFound yang jelas
+        let e = open_with(Path::new("/tmp/x.pdf"), "program-tidak-ada-12345 -v").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(open_with(Path::new("/tmp/x.pdf"), "   ").is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn unsupported_binary_extensions_use_desktop_default() {
         let root = std::env::temp_dir().join(format!("rfm-binary-ext-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        for name in ["archive.tar", "movie.mp4", "document.pdf", "photo.webp"] {
+        for name in ["archive.tar", "movie.mp4", "photo.webp"] {
             let path = root.join(name);
             std::fs::write(&path, b"\0binary").unwrap();
             assert_eq!(handler_for(&path).unwrap(), Handler::DesktopDefault, "{name}");
