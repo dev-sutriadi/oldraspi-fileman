@@ -2,6 +2,7 @@
 //! pohon folder, daftar rinci berkolom, scrollbar, dan status bar.
 use super::icons::{draw_archive, draw_file, draw_folder, draw_tb_icon};
 use super::render::*;
+use crate::text::t;
 use crate::filesystem::{self as fsops, ArcEntry, Entry};
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -17,8 +18,8 @@ const MAIN_Y: i32 = 80;
 const STATUS_H: i32 = 22;
 const HDR_H: i32 = 18;
 const SB: i32 = 16;
-const MENU_X: [i32; 4] = [4, 46, 88, 130];
-const MENU_W: i32 = 40;
+const MENU_X: [i32; 4] = [4, 64, 124, 184];
+const MENU_W: i32 = 58;
 const DD_W: i32 = 216;
 const DD_ITEM: i32 = 20;
 const DD_SEP: i32 = 8;
@@ -72,49 +73,49 @@ const fn it(label: &'static str, key: &'static str, act: Act) -> Item {
 const SEP: Item = it("", "", Act::Sep);
 
 const FILE_M: &[Item] = &[
-    it("New Folder", "Ctrl+N", Act::NewDir),
-    it("New File", "Ctrl+Shift+N", Act::NewFile),
-    it("Create Archive...", "Ctrl+T", Act::Archive),
-    it("Extract...", "Ctrl+E", Act::Extract),
+    it("file.new_folder", "Ctrl+N", Act::NewDir),
+    it("file.new_file", "Ctrl+Shift+N", Act::NewFile),
+    it("archive.create...", "Ctrl+T", Act::Archive),
+    it("archive.extract...", "Ctrl+E", Act::Extract),
     SEP,
-    it("Open", "Enter", Act::Open),
-    it("Open With...", "", Act::OpenWith),
-    it("Rename", "F2", Act::Rename),
-    it("Delete", "Del", Act::Trash),
-    it("Delete Permanently", "Shift+Del", Act::DeletePerm),
+    it("file.open", "Enter", Act::Open),
+    it("file.open_with...", "", Act::OpenWith),
+    it("file.rename", "F2", Act::Rename),
+    it("edit.delete", "Del", Act::Trash),
+    it("edit.delete_permanently", "Shift+Del", Act::DeletePerm),
     SEP,
-    it("Properties", "Alt+Enter", Act::Properties),
+    it("file.properties", "Alt+Enter", Act::Properties),
     SEP,
-    it("Restore from Trash", "", Act::Restore),
-    it("Empty Trash...", "", Act::EmptyTrash),
+    it("trash.restore", "", Act::Restore),
+    it("trash.empty...", "", Act::EmptyTrash),
     SEP,
-    it("Close", "Ctrl+Q", Act::Close),
+    it("file.quit", "Ctrl+Q", Act::Close),
 ];
 const EDIT_M: &[Item] = &[
-    it("Cut", "Ctrl+X", Act::Cut),
-    it("Copy", "Ctrl+C", Act::Copy),
-    it("Paste", "Ctrl+V", Act::Paste),
+    it("edit.cut", "Ctrl+X", Act::Cut),
+    it("edit.copy", "Ctrl+C", Act::Copy),
+    it("edit.paste", "Ctrl+V", Act::Paste),
     SEP,
-    it("Select All", "Ctrl+A", Act::SelectAll),
-    it("Invert Selection", "Ctrl+I", Act::Invert),
-    it("Clear Selection", "Esc", Act::ClearSel),
+    it("edit.select_all", "Ctrl+A", Act::SelectAll),
+    it("edit.invert_selection", "Ctrl+I", Act::Invert),
+    it("edit.clear_selection", "Esc", Act::ClearSel),
 ];
 const VIEW_M: &[Item] = &[
-    it("Up One Level", "Backspace", Act::Up),
-    it("Back", "Alt+Left", Act::Back),
-    it("Go To...", "Ctrl+L", Act::GoTo),
-    it("Open Trash", "Ctrl+Shift+T", Act::OpenTrash),
+    it("go.up", "Backspace", Act::Up),
+    it("go.back", "Alt+Left", Act::Back),
+    it("go.to...", "Ctrl+L", Act::GoTo),
+    it("trash.open", "Ctrl+Shift+T", Act::OpenTrash),
     SEP,
-    it("Show Hidden Files", "Ctrl+H", Act::Hidden),
-    it("Refresh", "F5", Act::Refresh),
+    it("view.show_hidden", "Ctrl+H", Act::Hidden),
+    it("view.refresh", "F5", Act::Refresh),
     SEP,
-    it("Sort by Name", "", Act::SortName),
-    it("Sort by Size", "", Act::SortSize),
-    it("Sort by Type", "", Act::SortType),
-    it("Sort by Date", "", Act::SortDate),
+    it("view.sort_name", "", Act::SortName),
+    it("view.sort_size", "", Act::SortSize),
+    it("view.sort_type", "", Act::SortType),
+    it("view.sort_date", "", Act::SortDate),
 ];
-const HELP_M: &[Item] = &[it("About rfm", "", Act::About)];
-const MENUS: [(&str, &[Item]); 4] = [("File", FILE_M), ("Edit", EDIT_M), ("View", VIEW_M), ("Help", HELP_M)];
+const HELP_M: &[Item] = &[it("help.about_rfm", "", Act::About)];
+const MENUS: [(&str, &[Item]); 4] = [("menu.file", FILE_M), ("menu.edit", EDIT_M), ("menu.view", VIEW_M), ("menu.help", HELP_M)];
 
 /// Izin gaya `ls -l`, mis. `-rwxr-xr-x`.
 fn mode_string(mode: u32) -> String {
@@ -468,7 +469,7 @@ impl App {
     fn rebuild_tree(&mut self) {
         self.tree.clear();
         self.push_node(PathBuf::from("/"), "/".into(), 0);
-        self.tree.push(TNode { path: fsops::trash_files_dir(), name: "Trash".into(), depth: 0, expanded: false, has: false });
+        self.tree.push(TNode { path: fsops::trash_files_dir(), name: t("trash.name"), depth: 0, expanded: false, has: false });
         let max = self.tree.len().saturating_sub(self.tree_vis());
         self.tscroll = self.tscroll.min(max);
     }
@@ -843,7 +844,7 @@ impl App {
             Act::SortSize => self.set_sort(SortKey::Size),
             Act::SortType => self.set_sort(SortKey::Type),
             Act::SortDate => self.set_sort(SortKey::Date),
-            Act::About => self.msg = format!("Ruztpi File Manager {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
+            Act::About => self.msg = crate::text::tf("help.about_text", &["Ruztpi File Manager", env!("CARGO_PKG_VERSION")]),
         }
     }
     fn do_permanent_delete(&mut self, paths: Vec<PathBuf>) {
@@ -983,10 +984,10 @@ impl App {
     fn job_buttons(&self) -> Vec<((i32, i32, i32, i32), &'static str)> {
         let (x, y, w, h) = self.job_rect();
         if self.job.as_ref().is_some_and(|j| j.job.conflict().is_some()) {
-            let labels = ["Replace", "Skip", "Keep Both", "Cancel"];
+            let labels = ["button.replace", "button.skip", "button.keep_both", "button.cancel"];
             labels.iter().enumerate().map(|(i, l)| ((x + w - 12 - (4 - i as i32) * 80 + 4, y + h - 36, 76, 24), *l)).collect()
         } else {
-            vec![((x + w - 88, y + h - 36, 75, 24), "Cancel")]
+            vec![((x + w - 88, y + h - 36, 75, 24), "button.cancel")]
         }
     }
     fn job_rect(&self) -> (i32, i32, i32, i32) {
@@ -1044,11 +1045,11 @@ impl App {
         fb.rect(x, y, w, h, FACE);
         fb.raised(x, y, w, h);
         fb.rect(x + 3, y + 3, w - 6, 18, NAVY);
-        let title = if conflict.is_some() { "Confirm File Replace" } else if j.job.mv { "Moving" } else { "Copying" };
-        ui.text(fb, x + 8, y + 16, title, WHITE, w - 16);
+        let title = if conflict.is_some() { t("dialog.confirm_replace") } else if j.job.mv { t("job.moving") } else { t("job.copying") };
+        ui.text(fb, x + 8, y + 16, &title, WHITE, w - 16);
         if let Some(c) = conflict {
-            ui.text(fb, x + 14, y + 44, &format!("\"{}\" sudah ada di folder tujuan.", c.name), DK, w - 28);
-            ui.text(fb, x + 14, y + 62, "Apa yang ingin dilakukan?", DK, w - 28);
+            ui.text(fb, x + 14, y + 44, &crate::text::tf("job.name_exists", &[&format!("\"{}\"", c.name)]), DK, w - 28);
+            ui.text(fb, x + 14, y + 62, &t("job.what_to_do"), DK, w - 28);
             let ck = self.job_check_rect();
             fb.rect(ck.0, ck.1, ck.2, ck.3, WHITE);
             fb.sunken(ck.0, ck.1, ck.2, ck.3);
@@ -1056,10 +1057,10 @@ impl App {
                 fb.line(ck.0 + 3, ck.1 + 6, ck.0 + 5, ck.1 + 8, DK);
                 fb.line(ck.0 + 5, ck.1 + 8, ck.0 + 10, ck.1 + 3, DK);
             }
-            ui.text(fb, ck.0 + 20, ck.1 + 11, "Terapkan ke semua (A)", DK, w - 60);
+            ui.text(fb, ck.0 + 20, ck.1 + 11, &format!("{} (A)", t("button.apply_to_all")), DK, w - 60);
         } else {
             let name = j.job.current();
-            ui.text(fb, x + 14, y + 44, &format!("{} {}", if j.job.mv { "Memindahkan" } else { "Menyalin" }, name), DK, w - 28);
+            ui.text(fb, x + 14, y + 44, &format!("{} {}", if j.job.mv { t("job.moving") } else { t("job.copying") }, name), DK, w - 28);
             let (bx, by, bw, bh) = (x + 14, y + 56, w - 28, 18);
             fb.rect(bx, by, bw, bh, WHITE);
             fb.sunken(bx, by, bw, bh);
@@ -1073,7 +1074,7 @@ impl App {
             ui.text(fb, x + 14, y + 94, &sz, DK, w - 28);
         }
         for (r, label) in self.job_buttons() {
-            self.draw_button(ui, fb, r, label, label == "Cancel" && conflict.is_none());
+            self.draw_button(ui, fb, r, &t(label), label == "button.cancel" && conflict.is_none());
         }
     }
 
@@ -1103,52 +1104,52 @@ impl App {
 
     fn entry_menu(&self) -> Vec<Item> {
         let one = self.sel.len() == 1;
-        let mut v = vec![it("Open", "Enter", Act::Open)];
+        let mut v = vec![it("file.open", "Enter", Act::Open)];
         if self.enabled(Act::OpenWith) {
-            v.push(it("Open With...", "", Act::OpenWith));
+            v.push(it("file.open_with...", "", Act::OpenWith));
         }
         if self.enabled(Act::Extract) {
-            v.push(it("Extract...", "Ctrl+E", Act::Extract));
+            v.push(it("archive.extract...", "Ctrl+E", Act::Extract));
         }
         v.push(SEP);
         if self.arc.is_some() {
-            v.push(it("Properties", "Alt+Enter", Act::Properties));
+            v.push(it("file.properties", "Alt+Enter", Act::Properties));
         } else if self.in_trash() {
-            v.push(it("Restore from Trash", "", Act::Restore));
-            v.push(it("Delete", "Del", Act::Trash));
+            v.push(it("trash.restore", "", Act::Restore));
+            v.push(it("edit.delete", "Del", Act::Trash));
             v.push(SEP);
-            v.push(it("Properties", "Alt+Enter", Act::Properties));
+            v.push(it("file.properties", "Alt+Enter", Act::Properties));
         } else {
-            v.push(it("Cut", "Ctrl+X", Act::Cut));
-            v.push(it("Copy", "Ctrl+C", Act::Copy));
+            v.push(it("edit.cut", "Ctrl+X", Act::Cut));
+            v.push(it("edit.copy", "Ctrl+C", Act::Copy));
             if self.clip.is_some() {
-                v.push(it("Paste", "Ctrl+V", Act::Paste));
+                v.push(it("edit.paste", "Ctrl+V", Act::Paste));
             }
             v.push(SEP);
             if one {
-                v.push(it("Rename", "F2", Act::Rename));
+                v.push(it("file.rename", "F2", Act::Rename));
             }
-            v.push(it("Delete", "Del", Act::Trash));
+            v.push(it("edit.delete", "Del", Act::Trash));
             v.push(SEP);
-            v.push(it("Properties", "Alt+Enter", Act::Properties));
+            v.push(it("file.properties", "Alt+Enter", Act::Properties));
         }
         v
     }
     fn blank_menu(&self) -> Vec<Item> {
         if self.arc.is_some() {
-            vec![it("Extract All...", "Ctrl+E", Act::Extract), SEP, it("Refresh", "F5", Act::Refresh)]
+            vec![it("archive.extract_all", "Ctrl+E", Act::Extract), SEP, it("view.refresh", "F5", Act::Refresh)]
         } else if self.in_trash() {
-            vec![it("Empty Trash...", "", Act::EmptyTrash), SEP, it("Refresh", "F5", Act::Refresh)]
+            vec![it("trash.empty...", "", Act::EmptyTrash), SEP, it("view.refresh", "F5", Act::Refresh)]
         } else {
             vec![
-                it("New Folder", "Ctrl+N", Act::NewDir),
-                it("New File", "Ctrl+Shift+N", Act::NewFile),
+                it("file.new_folder", "Ctrl+N", Act::NewDir),
+                it("file.new_file", "Ctrl+Shift+N", Act::NewFile),
                 SEP,
-                it("Paste", "Ctrl+V", Act::Paste),
+                it("edit.paste", "Ctrl+V", Act::Paste),
                 SEP,
-                it("Refresh", "F5", Act::Refresh),
+                it("view.refresh", "F5", Act::Refresh),
                 SEP,
-                it("Properties", "Alt+Enter", Act::Properties),
+                it("file.properties", "Alt+Enter", Act::Properties),
             ]
         }
     }
@@ -1227,17 +1228,17 @@ impl App {
             if picked.len() == 1 {
                 let e = picked[0];
                 return (
-                    "Properties".into(),
+                    t("file.properties"),
                     vec![kv("Nama:", e.name.clone()), kv("Jenis:", fsops::type_label(e)), kv("Lokasi:", place), kv("Ukuran:", fsops::human(e.size)), kv("Diubah:", fsops::fmt_time(e.mtime))],
                 );
             }
-            return ("Properties".into(), vec![kv("Arsip:", a.file.display().to_string()), kv("Isi:", format!("{} item di sini", self.entries.len()))]);
+            return (t("file.properties"), vec![kv("Arsip:", a.file.display().to_string()), kv("Isi:", format!("{} item di sini", self.entries.len()))]);
         }
         if picked.len() > 1 {
             let bytes: u64 = picked.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
             let dirs = picked.iter().filter(|e| e.is_dir).count();
             return (
-                "Properties".into(),
+                t("file.properties"),
                 vec![kv("Dipilih:", format!("{} item ({} folder)", picked.len(), dirs)), kv("Lokasi:", self.cwd.display().to_string()), kv("Ukuran:", format!("{} (berkas saja)", fsops::human(bytes)))],
             );
         }
@@ -1266,7 +1267,7 @@ impl App {
             }
             Err(e) => lines.push(kv("Galat:", e.to_string())),
         }
-        ("Properties".into(), lines)
+        (t("file.properties"), lines)
     }
 
     fn finish_prompt(&mut self) {
@@ -1861,30 +1862,28 @@ impl App {
         fb.rect(x, y, w, h, FACE);
         fb.raised(x, y, w, h);
         fb.rect(x + 3, y + 3, w - 6, 18, NAVY);
+        let colon = |k: &'static str| format!("{}:", t(k));
         let (title, label, hint, yes, no) = match kind {
-            Prompt::ConfirmDelete(_) => ("Permanent deletion", "", "", "Yes", "No"),
-            Prompt::EmptyTrash => ("Empty Trash", "", "", "Yes", "No"),
-            Prompt::NewDir => ("New Folder", "Nama folder:", "Tekan Enter untuk membuat", "OK", "Cancel"),
-            Prompt::NewFile => ("New File", "Nama berkas:", "Tekan Enter untuk membuat", "OK", "Cancel"),
-            Prompt::Rename(_) => ("Rename", "Nama baru:", "Nama yang sudah ada tidak ditimpa", "OK", "Cancel"),
-            Prompt::Archive(_) => ("Create archive", "Nama arsip:", "Akhiran .tar .tgz .tar.bz2 .tar.xz .zip", "OK", "Cancel"),
-            Prompt::Extract(..) => ("Extract", "Folder tujuan:", "Relatif ke folder arsip, atau jalur absolut", "OK", "Cancel"),
-            Prompt::OpenWith(_) => ("Open With", "Buka dengan program:", "", "OK", "Cancel"),
-            Prompt::Info(t, _) => (t.as_str(), "", "", "OK", "OK"),
-            Prompt::Goto => ("", "", "", "OK", "Cancel"),
+            Prompt::ConfirmDelete(_) => (t("dialog.permanent"), String::new(), String::new(), t("button.yes"), t("button.no")),
+            Prompt::EmptyTrash => (t("dialog.empty_trash"), String::new(), String::new(), t("button.yes"), t("button.no")),
+            Prompt::NewDir => (t("file.new_folder"), colon("label.folder_name"), t("hint.press_enter"), t("button.ok"), t("button.cancel")),
+            Prompt::NewFile => (t("file.new_file"), colon("label.file_name"), t("hint.press_enter"), t("button.ok"), t("button.cancel")),
+            Prompt::Rename(_) => (t("file.rename"), colon("label.new_name"), t("hint.no_overwrite"), t("button.ok"), t("button.cancel")),
+            Prompt::Archive(_) => (t("dialog.create_archive"), colon("label.archive_name"), t("hint.archive_ext"), t("button.ok"), t("button.cancel")),
+            Prompt::Extract(_, m) => {
+                let hint = if m.is_empty() { t("hint.extract_all") } else { crate::text::tf("hint.extract_n", &[&m.len().to_string()]) };
+                (t("archive.extract"), colon("label.destination"), hint, t("button.ok"), t("button.cancel"))
+            }
+            Prompt::OpenWith(_) => (t("file.open_with"), colon("dialog.open_with_prompt"), String::new(), t("button.ok"), t("button.cancel")),
+            Prompt::Info(title, _) => (title.clone(), String::new(), String::new(), t("button.ok"), t("button.ok")),
+            Prompt::Goto => (String::new(), String::new(), String::new(), t("button.ok"), t("button.cancel")),
         };
-        let hint_owned;
-        let hint = if let Prompt::Extract(_, m) = kind {
-            hint_owned = if m.is_empty() { "Seluruh arsip. Relatif ke folder arsip atau jalur absolut".to_string() } else { format!("{} item terpilih. Relatif ke folder arsip atau jalur absolut", m.len()) };
-            hint_owned.as_str()
-        } else {
-            hint
-        };
-        ui.text(fb, x + 8, y + 16, title, WHITE, w - 16);
+        let (label, hint) = (label.as_str(), hint.as_str());
+        ui.text(fb, x + 8, y + 16, &title, WHITE, w - 16);
         match kind {
             Prompt::ConfirmDelete(paths) => {
-                ui.text(fb, x + 14, y + 46, &format!("Hapus permanen {} item?", paths.len()), DK, w - 28);
-                ui.text(fb, x + 14, y + 66, "Tindakan ini tidak bisa dibatalkan.", DK, w - 28);
+                ui.text(fb, x + 14, y + 46, &crate::text::tf("dialog.delete_count", &[&paths.len().to_string()]), DK, w - 28);
+                ui.text(fb, x + 14, y + 66, &t("dialog.cannot_undo"), DK, w - 28);
             }
             Prompt::Info(_, lines) => {
                 for (i, l) in lines.iter().enumerate() {
@@ -1892,8 +1891,8 @@ impl App {
                 }
             }
             Prompt::EmptyTrash => {
-                ui.text(fb, x + 14, y + 46, "Kosongkan Trash?", DK, w - 28);
-                ui.text(fb, x + 14, y + 66, "Semua isinya dihapus permanen.", DK, w - 28);
+                ui.text(fb, x + 14, y + 46, &t("dialog.empty_trash_q"), DK, w - 28);
+                ui.text(fb, x + 14, y + 66, &t("dialog.all_deleted"), DK, w - 28);
             }
             _ => {
                 ui.text(fb, x + 14, y + 44, label, DK, w - 28);
@@ -1910,8 +1909,8 @@ impl App {
                         fb.line(ck.0 + 5, ck.1 + 8, ck.0 + 10, ck.1 + 3, DK);
                     }
                     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-                    let t = if ext.is_empty() { "Selalu pakai (berkas tanpa ekstensi tidak bisa)".to_string() } else { format!("Selalu pakai untuk berkas .{ext} (Tab)") };
-                    ui.text(fb, ck.0 + 20, ck.1 + 11, &t, DK, w - 60);
+                    let txt = if ext.is_empty() { t("dialog.always_use_none") } else { format!("{} (Tab)", crate::text::tf("dialog.always_use", &[&ext])) };
+                    ui.text(fb, ck.0 + 20, ck.1 + 11, &txt, DK, w - 60);
                 } else {
                     ui.text(fb, x + 14, y + 92, hint, SH, w - 28);
                 }
@@ -1919,27 +1918,33 @@ impl App {
         }
         let (ok, cancel) = self.dialog_buttons();
         if matches!(kind, Prompt::Info(..)) {
-            self.draw_button(ui, fb, cancel, "OK", true);
+            self.draw_button(ui, fb, cancel, &t("button.ok"), true);
         } else {
-            self.draw_button(ui, fb, ok, yes, true);
-            self.draw_button(ui, fb, cancel, no, false);
+            self.draw_button(ui, fb, ok, &yes, true);
+            self.draw_button(ui, fb, cancel, &no, false);
         }
     }
 
     fn draw_menubar(&self, ui: &mut Ui, fb: &mut Fb) {
-        for (i, (name, _)) in MENUS.iter().enumerate() {
+        for (i, (key, _)) in MENUS.iter().enumerate() {
             let x = MENU_X[i];
             let open = matches!(self.menu, Some((m, _)) if m == i);
             let off = if open { 1 } else { 0 };
             if open {
                 fb.sunken1(x, 1, MENU_W, MENU_H - 2);
             }
-            let tw = ui.width(name);
+            let full = crate::text::t(key);
+            let name = ruztpi_text::plain(&full);
+            let tw = ui.width(&name);
             let tx = x + (MENU_W - tw) / 2 + off;
-            ui.text(fb, tx, 14 + off, name, DK, MENU_W);
-            // garis bawah pada huruf akses (Alt+huruf)
-            let fw = ui.width(&name[..1]);
-            fb.rect(tx, 16 + off, fw, 1, DK);
+            ui.text(fb, tx, 14 + off, &name, DK, MENU_W);
+            // garis bawah pada huruf akses (Alt+huruf), ditandai & pada teks
+            if let Some(at) = full.find('&') {
+                let before = ui.width(&full[..at]);
+                let ch: String = full[at + 1..].chars().take(1).collect();
+                let fw = ui.width(&ch);
+                fb.rect(tx + before, 16 + off, fw, 1, DK);
+            }
         }
     }
 
@@ -1963,15 +1968,16 @@ impl App {
                 continue;
             }
             let en = self.enabled(it.act);
+            let label = crate::text::t(it.label);
             let hot = hov == Some(i) && en;
             if hot {
                 fb.rect(r.0 + 2, y, r.2 - 4, DD_ITEM, NAVY);
             }
             let col = if hot { WHITE } else if en { DK } else { SH };
             if !en && !hot {
-                ui.text(fb, r.0 + 25, y + 15, it.label, HI, r.2 - 30);
+                ui.text(fb, r.0 + 25, y + 15, &label, HI, r.2 - 30);
             }
-            ui.text(fb, r.0 + 24, y + 14, it.label, col, r.2 - 30);
+            ui.text(fb, r.0 + 24, y + 14, &label, col, r.2 - 30);
             if !it.key.is_empty() {
                 ui.text_right(fb, r.0 + r.2 - 10, y + 14, it.key, col, 90);
             }
@@ -2010,7 +2016,7 @@ impl App {
     }
 
     fn draw_address(&self, ui: &mut Ui, fb: &mut Fb) {
-        ui.text(fb, 8, ADDR_Y + 17, "Address", DK, 52);
+        ui.text(fb, 8, ADDR_Y + 17, &t("label.address"), DK, 52);
         let fw = fb.w - 62 - 6;
         fb.rect(60, ADDR_Y + 3, fw, 20, WHITE);
         fb.sunken(60, ADDR_Y + 3, fw, 20);
@@ -2055,7 +2061,7 @@ impl App {
         let (ix, iy, iw) = (r.0 + 2, r.1 + 2, r.2 - 4);
         fb.rect(ix, iy, iw, HDR_H, FACE);
         fb.raised(ix, iy, iw, HDR_H);
-        ui.text(fb, ix + 6, iy + 13, "All Folders", DK, iw - 8);
+        ui.text(fb, ix + 6, iy + 13, &t("label.all_folders"), DK, iw - 8);
         let vis = self.tree_vis();
         let sb = self.tree_sb();
         let cw = iw - if sb { SB } else { 0 };
@@ -2101,7 +2107,7 @@ impl App {
         let (xs, xt, xd, cw) = self.cols();
         let lx = r.0 + 2;
         let iy = r.1 + 2;
-        let heads = [("Name", 0, xs), ("Size", xs, xt), ("Type", xt, xd), ("Modified", xd, cw)];
+        let heads = [(t("label.name"), 0, xs), (t("label.size"), xs, xt), (t("label.type"), xt, xd), (t("label.modified"), xd, cw)];
         for (k, (name, a, b)) in heads.iter().enumerate() {
             fb.rect(lx + a, iy, b - a, HDR_H, FACE);
             fb.raised(lx + a, iy, b - a, HDR_H);
@@ -2167,17 +2173,17 @@ impl App {
             None if !self.msg.is_empty() => self.msg.clone(),
             None => {
                 if self.sel.is_empty() && self.in_trash() {
-                    format!("{} object(s) di Trash", self.entries.len())
+                    crate::text::tf("status.items_in_trash", &[&self.entries.len().to_string()])
                 } else if self.sel.is_empty() {
-                    format!("{} object(s)", self.entries.len())
+                    crate::text::tf("status.items", &[&self.entries.len().to_string()])
                 } else {
-                    format!("{} of {} object(s) selected", self.sel.len(), self.entries.len())
+                    crate::text::tf("status.selected", &[&self.sel.len().to_string(), &self.entries.len().to_string()])
                 }
             }
         };
         let bytes: u64 = self.sel.iter().filter_map(|&i| self.entries.get(i)).filter(|e| !e.is_dir).map(|e| e.size).sum();
         let mid = if self.sel.is_empty() { String::new() } else { fsops::human(bytes) };
-        let free = fsops::free_bytes(&self.cwd).map(|b| format!("{} free", fsops::human(b))).unwrap_or_default();
+        let free = fsops::free_bytes(&self.cwd).map(|b| crate::text::tf("status.free", &[&fsops::human(b)])).unwrap_or_default();
         let panels = [(2, p1, left), (2 + p1 + 2, p2, mid), (2 + p1 + p2 + 4, p3, free)];
         for (x, pw, text) in panels {
             fb.sunken1(x, y + 2, pw, STATUS_H - 4);
@@ -2527,7 +2533,7 @@ mod tests {
         assert!(d.join("paket.zip").exists(), "{}", a.msg);
         let i = a.entries.iter().position(|e| e.name == "paket.zip").unwrap();
         a.select_only(i);
-        assert_eq!(crate::filesystem::type_label(&a.entries[i]), "ZIP Archive");
+        assert_eq!(crate::filesystem::type_label(&a.entries[i]), crate::text::tf("type.archive", &["ZIP"]));
         a.open_cur();
         assert!(a.arc.is_some(), "{}", a.msg);
         assert_eq!(a.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["berkas", "catatan.txt"]);
@@ -2586,8 +2592,8 @@ mod tests {
         let lx = a.list_rect().0 + 30;
         a.right_click(lx, ry + 2); // baris pertama: a.txt
         let labels: Vec<_> = a.ctx.as_ref().unwrap().items.iter().map(|i| i.label).collect();
-        assert!(labels.contains(&"Open") && labels.contains(&"Open With...") && labels.contains(&"Rename") && labels.contains(&"Properties"));
-        assert!(!labels.contains(&"Extract..."));
+        assert!(labels.contains(&"file.open") && labels.contains(&"file.open_with...") && labels.contains(&"file.rename") && labels.contains(&"file.properties"));
+        assert!(!labels.contains(&"archive.extract..."));
         assert_eq!(a.sel.len(), 1);
         // pilih "Rename" dengan klik
         let ctx = a.ctx_rect().unwrap();
@@ -2608,7 +2614,7 @@ mod tests {
         // area kosong
         a.right_click(lx, ry + 10 * ROW);
         let labels: Vec<_> = a.ctx.as_ref().unwrap().items.iter().map(|i| i.label).collect();
-        assert!(labels.contains(&"New Folder") && labels.contains(&"New File") && labels.contains(&"Paste"));
+        assert!(labels.contains(&"file.new_folder") && labels.contains(&"file.new_file") && labels.contains(&"edit.paste"));
         assert!(a.sel.is_empty());
         // navigasi papan ketik: Bawah lalu Enter menjalankan New Folder
         a.key(0xff54, false, false, false);
@@ -2639,9 +2645,9 @@ mod tests {
         a.select_only(i);
         a.key(0xff0d, false, false, true); // Alt+Enter
         let Some((Prompt::Info(title, lines), _)) = &a.prompt else { panic!("tidak ada Info") };
-        assert_eq!(title, "Properties");
+        assert_eq!(title, &t("file.properties"));
         let all = lines.join("\n");
-        assert!(all.contains("catatan.txt") && all.contains("TXT File") && all.contains("3 B") && all.contains("rw"), "{all}");
+        assert!(all.contains("catatan.txt") && all.contains(&crate::text::tf("type.file", &["TXT"])) && all.contains("3 B") && all.contains("rw"), "{all}");
         a.key(0xff1b, false, false, false);
         assert!(a.prompt.is_none());
         // Open With: isi awal = aplikasi bawaan; Tab mencentang "selalu pakai"; program yang tak ada memberi pesan jelas
@@ -2680,7 +2686,7 @@ mod tests {
         assert!(a.in_trash());
         assert_eq!(a.entries.len(), 1);
         assert_eq!(a.title(), "Ruztpi File Manager - Trash");
-        assert!(a.tree.iter().any(|n| n.name == "Trash"));
+        assert!(a.tree.iter().any(|n| n.name == t("trash.name")));
         // Delete di Trash meminta konfirmasi (permanen), Restore mengembalikan
         a.select_only(0);
         a.exec(Act::Trash);

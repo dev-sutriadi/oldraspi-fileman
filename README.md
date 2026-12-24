@@ -17,6 +17,12 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.7.0:
+- **Antarmuka berbahasa Indonesia** (bawaan): menu, kolom, tombol, dan dialog memakai daftar istilah bersama `ruztpi-text` dari `oldraspi-common` (tag v0.5.1), ditambah kata khusus rfm di `lang/id.txt`. Bahasa mengikuti locale (`LC_ALL`, `LC_MESSAGES`, `LANG`); `LANG=en_US.UTF-8 rfm` memakai bahasa Inggris (`lang/en.txt`). Bahasa baru cukup menambah berkas `lang/xx.txt`. Pesan status panjang di bilah bawah (galat, hasil operasi) masih Indonesia saja.
+- Lebar menu disesuaikan dengan kata Indonesia.
+
+![menu berbahasa Indonesia](docs/rfm-v070-bahasa-indonesia.png)
+
 Baru di 0.6.0:
 - **Menu klik kanan** pada berkas/folder (Open, Open With, Cut, Copy, Rename, Delete, Properties) dan pada area kosong (New Folder, New File, Paste, Refresh, Properties).
 - **Open With...** (File menu): masukkan perintah, dan centang "Selalu pakai untuk berkas .ext" untuk menyimpannya di `~/.config/rfm/apps.conf` (baris `ekstensi=perintah`). Aplikasi bawaan baru: PDF memakai `rpdf` (`RFM_PDF_VIEWER`), audio (mp3 ogg opus wav flac m4a aac mid) memakai `rplay` (`RFM_PLAYER`); bila programnya belum terpasang, dicoba `xdg-open`.

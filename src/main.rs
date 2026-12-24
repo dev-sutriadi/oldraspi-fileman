@@ -1,5 +1,6 @@
 //! rfm: pengelola berkas ringan gaya Explorer NT. Render CPU ke framebuffer, tampil lewat X11 (x11rb murni Rust).
 mod filesystem;
+mod text;
 mod ruztpi;
 mod ui;
 mod watch;
