@@ -63,12 +63,12 @@ pub fn ext_of(name: &str) -> &str {
 /// Teks kolom "Type" ala Explorer.
 pub fn type_label(e: &Entry) -> String {
     if e.is_dir {
-        "File Folder".into()
+        crate::text::t("type.folder")
     } else {
         match ext_of(&e.name) {
-            "" => "File".into(),
-            x if super::is_archive_name(&e.name) => format!("{} Archive", x.to_uppercase()),
-            x => format!("{} File", x.to_uppercase()),
+            "" => crate::text::t("type.file_plain"),
+            x if super::is_archive_name(&e.name) => crate::text::tf("type.archive", &[&x.to_uppercase()]),
+            x => crate::text::tf("type.file", &[&x.to_uppercase()]),
         }
     }
 }
@@ -96,13 +96,13 @@ mod tests {
         assert_eq!(ext_of(".bashrc"), "");
         assert_eq!(ext_of("README"), "");
         let e = Entry { name: "x.png".into(), lname: "x.png".into(), is_dir: false, size: 1, mtime: 0 };
-        assert_eq!(type_label(&e), "PNG File");
+        assert_eq!(type_label(&e), crate::text::tf("type.file", &["PNG"]));
         let d = Entry { name: "d".into(), lname: "d".into(), is_dir: true, size: 0, mtime: 0 };
-        assert_eq!(type_label(&d), "File Folder");
+        assert_eq!(type_label(&d), crate::text::t("type.folder"));
         let z = Entry { name: "a.zip".into(), lname: "a.zip".into(), is_dir: false, size: 1, mtime: 0 };
-        assert_eq!(type_label(&z), "ZIP Archive");
+        assert_eq!(type_label(&z), crate::text::tf("type.archive", &["ZIP"]));
         let t = Entry { name: "a.tar.gz".into(), lname: "a.tar.gz".into(), is_dir: false, size: 1, mtime: 0 };
-        assert_eq!(type_label(&t), "GZ Archive");
+        assert_eq!(type_label(&t), crate::text::tf("type.archive", &["GZ"]));
     }
 
     #[test]
