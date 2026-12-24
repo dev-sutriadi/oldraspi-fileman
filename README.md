@@ -17,7 +17,7 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
-Baru di 0.3.0:
+Baru di 0.4.0:
 - **Berkas baru langsung muncul.** Folder yang dibuka dipantau lewat inotify (tanpa polling, CPU idle nol), jadi berkas yang
   dibuat, dihapus, atau diganti nama oleh program lain (mis. rpad) tampil otomatis; pilihan dan posisi gulir dipertahankan.
 - **Dialog NT untuk Rename (F2), New Folder (Ctrl+N), New File (Ctrl+Shift+N)**, lengkap dengan tombol OK/Cancel.
