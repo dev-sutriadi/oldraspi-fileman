@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=rfm
+Name=Ruztpi File Manager
 Comment=Pengelola berkas ringan
 Exec=rfm %f
-Icon=system-file-manager
+Icon=ruztpi-fileman
 Categories=System;FileManager;
 MimeType=inode/directory;

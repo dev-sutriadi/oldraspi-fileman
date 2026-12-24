@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 
-pub const FACE: u32 = 0xc0c0c0;
+pub const FACE: u32 = 0xced7c5;
 pub const HI: u32 = 0xffffff;
-pub const SH: u32 = 0x808080;
+pub const SH: u32 = 0x73866b;
 pub const DK: u32 = 0x000000;
-pub const NAVY: u32 = 0x000080;
+pub const NAVY: u32 = 0x296931;
 pub const FONT_PX: f32 = 11.0;
 
 pub struct Fb {
