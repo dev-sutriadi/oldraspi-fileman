@@ -1,6 +1,7 @@
 //! Filesystem facade. Recursive operations never follow symbolic links.
 
 mod archive;
+mod archive_view;
 mod info;
 mod listing;
 mod paths;
@@ -9,10 +10,11 @@ mod trash;
 mod util;
 
 pub use archive::{create_archive, create_tar};
+pub use archive_view::{archive_children, cleanup_temp, extract_archive, extract_member_temp, is_archive_name, list_archive, ArcEntry};
 pub use info::{ext_of, free_bytes, fmt_time, has_subdirs, human_kb, subdirs, type_label};
 pub use listing::{list_dir, Entry};
 pub use operations::{copy_recursive, paste, remove_permanently};
-pub use trash::trash;
+pub use trash::{empty_trash, ensure_trash_dirs, purge_from_trash, restore_from_trash, trash, trash_files_dir, trash_origin};
 pub use util::{human, open};
 
 #[cfg(test)]
