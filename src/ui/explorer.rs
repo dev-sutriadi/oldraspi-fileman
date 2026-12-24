@@ -258,9 +258,9 @@ impl App {
 
     pub(crate) fn title(&self) -> String {
         if self.in_trash() {
-            return "Exploring - Trash".into();
+            return "Ruztpi File Manager - Trash".into();
         }
-        format!("Exploring - {}", self.shown_path())
+        format!("Ruztpi File Manager - {}", self.shown_path())
     }
 
     /// Jalur yang ditampilkan di address bar; di dalam arsip berbentuk `/jalur/arsip.tar.gz/folder`.
@@ -768,7 +768,7 @@ impl App {
             Act::SortSize => self.set_sort(SortKey::Size),
             Act::SortType => self.set_sort(SortKey::Type),
             Act::SortDate => self.set_sort(SortKey::Date),
-            Act::About => self.msg = format!("rfm {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
+            Act::About => self.msg = format!("Ruztpi File Manager {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
         }
     }
     fn do_permanent_delete(&mut self, paths: Vec<PathBuf>) {
@@ -1972,7 +1972,7 @@ mod tests {
         a.exec(Act::OpenTrash);
         assert!(a.in_trash());
         assert_eq!(a.entries.len(), 1);
-        assert_eq!(a.title(), "Exploring - Trash");
+        assert_eq!(a.title(), "Ruztpi File Manager - Trash");
         assert!(a.tree.iter().any(|n| n.name == "Trash"));
         // Delete di Trash meminta konfirmasi (permanen), Restore mengembalikan
         a.select_only(0);

@@ -3,17 +3,17 @@ use super::explorer::Act;
 use super::render::*;
 
 const WHITE: u32 = 0xffffff;
-const YEL: u32 = 0xffff00;
-const OLIVE: u32 = 0x808000;
+const YEL: u32 = 0xe04870;
+const OLIVE: u32 = 0x7b0a2c;
 
 pub(crate) fn draw_folder(fb: &mut Fb, x: i32, y: i32, open: bool, dis: bool) {
-    let (ol, fill, hi) = if dis { (SH, FACE, SH) } else { (OLIVE, YEL, 0xffff80) };
+    let (ol, fill, hi) = if dis { (SH, FACE, SH) } else { (OLIVE, YEL, 0xf4a0b8) };
     fb.rect(x + 1, y + 3, 14, 11, ol);
     fb.rect(x + 2, y + 5, 12, 8, fill);
     fb.rect(x + 2, y + 4, 5, 1, fill);
     fb.rect(x + 2, y + 5, 12, 1, hi);
     if open {
-        fb.rect(x + 2, y + 5, 12, 3, if dis { FACE } else { 0xc0c000 });
+        fb.rect(x + 2, y + 5, 12, 3, if dis { FACE } else { 0xb8143c });
         fb.rect(x + 4, y + 7, 11, 6, ol);
         fb.rect(x + 5, y + 8, 9, 4, fill);
     }
@@ -56,9 +56,9 @@ fn tb_shape(fb: &mut Fb, a: Act, x: i32, y: i32, dis: bool, ink: u32) {
                 fb.rect(x + 6, y, 4, 1, ink);
             }
             for k in 0..5 {
-                fb.rect(x + 7 - k, y + k, 2 * k + 2, 1, c(0x000080));
+                fb.rect(x + 7 - k, y + k, 2 * k + 2, 1, c(0x296931));
             }
-            fb.rect(x + 6, y + 5, 4, 3, c(0x000080));
+            fb.rect(x + 6, y + 5, 4, 3, c(0x296931));
         }
         Act::Cut => {
             fb.line(x + 4, y + 1, x + 11, y + 10, c(DK));
@@ -105,7 +105,7 @@ fn tb_shape(fb: &mut Fb, a: Act, x: i32, y: i32, dis: bool, ink: u32) {
         }
         Act::NewDir => {
             draw_folder(fb, x, y + 1, false, dis);
-            let s = c(0xff0000);
+            let s = c(0xb8143c);
             fb.rect(x + 11, y, 1, 6, s);
             fb.rect(x + 9, y + 2, 5, 1, s);
             fb.line(x + 9, y, x + 13, y + 4, s);

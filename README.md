@@ -1,4 +1,4 @@
-# rfm — pengelola berkas ringan untuk Raspberry Pi 1
+# Ruztpi File Manager (`rfm`)
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
@@ -67,6 +67,7 @@ curl -LO $B/rfm-armv6-musl -O $B/SHA256SUMS -O $B/rfm.desktop
 sha256sum -c SHA256SUMS --ignore-missing
 sudo install -m755 rfm-armv6-musl /usr/local/bin/rfm
 sudo install -m644 rfm.desktop /usr/share/applications/rfm.desktop
+for n in 16 32 48; do sudo install -Dm644 assets/ruztpi-fileman-$n.png /usr/share/icons/hicolor/${n}x$n/apps/ruztpi-fileman.png; done   # ikon launcher (dari repo)
 rfm            # atau: rfm /folder
 ```
 
