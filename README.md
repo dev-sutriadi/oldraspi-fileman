@@ -56,6 +56,8 @@ sudo install -m644 rfm.desktop /usr/share/applications/rfm.desktop
 rfm            # atau: rfm /folder
 ```
 
+Rilis bernomor (semver X.Y.Z; versi sama di `Cargo.toml`, tag `vX.Y.Z`, dan `pkgver` apkrepo): jalankan workflow `armv6` lewat *Run workflow* dengan input versi. Actions memeriksa kesamaan dengan `Cargo.toml`, menolak tag yang sudah terbit, lalu membuat tag dan rilis. Tag tidak didorong manual dan tidak dipakai ulang. Workflow tidak menyimpan artefak Actions.
+
 Build dari sumber: `sh armv6/build-armv6-musl.sh` (lihat .github/workflows/armv6.yml). Setiap push ke branch pengembangan menerbitkan preview release di GitHub Releases; push tag `v*` membuat rilis bernomor. Binary dan checksum tersedia pada halaman release, bukan hanya sebagai artifact Actions.
 
 ## Ukuran dan RAM (emulator `qemu-arm -cpu arm1176`, BUKAN Pi asli)
