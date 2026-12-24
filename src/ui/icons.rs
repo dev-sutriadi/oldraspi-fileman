@@ -31,6 +31,17 @@ pub(crate) fn draw_file(fb: &mut Fb, x: i32, y: i32) {
     }
 }
 
+/// Ikon berkas arsip dari set bersama `ruztpi-icons` (satu karakter satu piksel, spasi transparan).
+pub(crate) fn draw_archive(fb: &mut Fb, x: i32, y: i32) {
+    for (dy, row) in ruztpi_icons::ARCHIVE.iter().enumerate() {
+        for (dx, b) in row.bytes().enumerate() {
+            if let Some(c) = ruztpi_icons::color(b) {
+                fb.put(x + dx as i32, y + dy as i32, c);
+            }
+        }
+    }
+}
+
 /// Ikon toolbar 16x16. Saat nonaktif: bentuk abu-abu dengan bayangan putih (gaya NT).
 pub(crate) fn draw_tb_icon(fb: &mut Fb, a: Act, x: i32, y: i32, dis: bool) {
     if dis {

@@ -3,32 +3,51 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Create an uncompressed .tar archive from entries in one directory.
-/// Paths are passed as separate argv values; no shell is involved.
-pub fn create_tar(entries: &[PathBuf], directory: &Path, name: &str) -> io::Result<PathBuf> {
-    create_archive_with(entries, directory, name, false)
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fmt {
+    Tar,
+    Gz,
+    Bz2,
+    Xz,
+    Zip,
 }
 
-/// Create a .tar or gzip-compressed .tar.gz archive, selected by filename suffix.
+fn format_of(name: &str) -> (Fmt, &'static str) {
+    let l = name.to_ascii_lowercase();
+    let has = |e: &str| l.ends_with(e);
+    if has(".tar.gz") || has(".tgz") {
+        (Fmt::Gz, "")
+    } else if has(".tar.bz2") || has(".tbz2") {
+        (Fmt::Bz2, "")
+    } else if has(".tar.xz") || has(".txz") {
+        (Fmt::Xz, "")
+    } else if has(".zip") {
+        (Fmt::Zip, "")
+    } else if has(".tar") {
+        (Fmt::Tar, "")
+    } else {
+        (Fmt::Tar, ".tar")
+    }
+}
+
+/// Create an archive whose format is chosen by the filename suffix:
+/// .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz (system `tar`) or .zip (system `zip`).
+/// A name without a known suffix becomes a plain .tar.
 pub fn create_archive(entries: &[PathBuf], directory: &Path, name: &str) -> io::Result<PathBuf> {
-    let lower = name.to_ascii_lowercase();
-    create_archive_with(entries, directory, name, lower.ends_with(".tar.gz") || lower.ends_with(".tgz"))
+    let (fmt, suffix) = format_of(name);
+    create_archive_with(entries, directory, &format!("{name}{suffix}"), fmt)
 }
 
-fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, compressed: bool) -> io::Result<PathBuf> {
+fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, fmt: Fmt) -> io::Result<PathBuf> {
     if entries.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "no entries selected"));
     }
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') || name.starts_with('-') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid archive name"));
     }
 
     let directory = std::fs::canonicalize(directory)?;
-    let mut archive_name = name.to_string();
-    let lower = archive_name.to_ascii_lowercase();
-    if compressed {
-        if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") { archive_name.push_str(".tar.gz"); }
-    } else if !lower.ends_with(".tar") { archive_name.push_str(".tar"); }
+    let archive_name = name.to_string();
     let output = directory.join(&archive_name);
     if output.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "archive already exists"));
@@ -47,19 +66,33 @@ fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, compre
         names.push(file_name);
     }
 
-    let mut command = Command::new("tar");
-    if compressed { command.arg("-czf"); } else { command.arg("-cf"); }
-    let status = command
-        .arg(&output)
-        .arg("-C")
-        .arg(&directory)
-        .arg("--")
-        .args(&names)
-        .status()?;
-
-    if !status.success() {
+    let mut command;
+    if fmt == Fmt::Zip {
+        // zip tidak punya -C: jalankan di folder sumber. -y menyimpan symlink sebagai symlink (tidak diikuti).
+        command = Command::new("zip");
+        command.current_dir(&directory).arg("-q").arg("-r").arg("-y").arg(&archive_name).arg("--").args(&names);
+    } else {
+        command = Command::new("tar");
+        command.arg(match fmt {
+            Fmt::Gz => "-czf",
+            Fmt::Bz2 => "-cjf",
+            Fmt::Xz => "-cJf",
+            _ => "-cf",
+        });
+        command.arg(&output).arg("-C").arg(&directory).arg("--").args(&names);
+    }
+    let result = command.stdin(std::process::Stdio::null()).output();
+    let out = match result {
+        Ok(o) => o,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(io::Error::other(if fmt == Fmt::Zip { "perintah zip tidak terpasang (apk add zip)" } else { "perintah tar tidak ditemukan" }));
+        }
+        Err(e) => return Err(e),
+    };
+    if !out.status.success() {
         let _ = std::fs::remove_file(&output);
-        return Err(io::Error::other(format!("tar exited with status {status}")));
+        let msg = String::from_utf8_lossy(&out.stderr);
+        return Err(io::Error::other(format!("{} gagal: {}", if fmt == Fmt::Zip { "zip" } else { "tar" }, msg.lines().next().unwrap_or("status galat"))));
     }
     Ok(output)
 }
@@ -83,12 +116,23 @@ mod tests {
     }
 
     #[test]
+    fn picks_format_from_suffix() {
+        assert_eq!(format_of("a.tar.gz").0, Fmt::Gz);
+        assert_eq!(format_of("A.TGZ").0, Fmt::Gz);
+        assert_eq!(format_of("a.tar.bz2").0, Fmt::Bz2);
+        assert_eq!(format_of("a.tar.xz").0, Fmt::Xz);
+        assert_eq!(format_of("a.ZIP").0, Fmt::Zip);
+        assert_eq!(format_of("a.tar"), (Fmt::Tar, ""));
+        assert_eq!(format_of("polos"), (Fmt::Tar, ".tar"));
+    }
+
+    #[test]
     fn creates_tar_with_selected_files_and_directories() {
         let t = Temp::new();
         std::fs::write(t.0.join("hello.txt"), b"hello").unwrap();
         std::fs::create_dir(t.0.join("folder")).unwrap();
         std::fs::write(t.0.join("folder/data.bin"), b"data").unwrap();
-        let archive = create_tar(&[t.0.join("hello.txt"), t.0.join("folder")], &t.0, "backup").unwrap();
+        let archive = create_archive(&[t.0.join("hello.txt"), t.0.join("folder")], &t.0, "backup").unwrap();
         let listing = Command::new("tar").arg("-tf").arg(archive).output().unwrap();
         assert!(listing.status.success());
         let text = String::from_utf8_lossy(&listing.stdout);
@@ -110,7 +154,7 @@ mod tests {
     fn refuses_to_overwrite_existing_archive() {
         let t = Temp::new();
         std::fs::write(t.0.join("existing.tar"), b"keep").unwrap();
-        let err = create_tar(&[t.0.join("existing.tar")], &t.0, "existing.tar").unwrap_err();
+        let err = create_archive(&[t.0.join("existing.tar")], &t.0, "existing.tar").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(t.0.join("existing.tar")).unwrap(), b"keep");
     }

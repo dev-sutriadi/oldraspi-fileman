@@ -10,12 +10,14 @@ dialog gaya NT, serta status bar berpanel (jumlah objek, ukuran terpilih, ruang 
 
 Toolbar: Back, Up, Cut, Copy, Paste, Delete, New folder, New file, Archive, Refresh. Fitur: jelajah (Panah Atas/Bawah memilih,
 Enter/klik ganda membuka, Backspace naik, Alt+Kiri mundur, klik pohon folder), pilih banyak (Ctrl+klik, Shift+klik/panah, Spasi,
-Ctrl+A), salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ dari pilihan (Ctrl+T; nama berakhiran `.tar` atau `.tar.gz`),
+Ctrl+A), salin/potong/tempel (Ctrl+C/X/V), buat arsip TAR/TAR.GZ/TAR.BZ2/TAR.XZ/ZIP dari pilihan (Ctrl+T; format dipilih dari akhiran nama),
 hapus ke tempat sampah freedesktop (Del), hapus permanen dengan konfirmasi (Shift+Delete), ganti nama (F2; tidak menimpa berkas
 yang ada), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N), tampilkan tersembunyi (Ctrl+H), lompat ke folder/berkas
 lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I),
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
+
+Baru di 0.5.0: berkas arsip punya ikon sendiri (kertas dengan ritsleting hijau), jenis "ZIP Archive"/"GZ Archive" di kolom Type, serta dukungan **zip**: jelajah, Extract (Ctrl+E), dan buat (nama berakhiran `.zip` di Create Archive). Pembuatan juga mendukung `.tar.bz2` dan `.tar.xz`. Butuh paket `zip` dan `unzip` (`apk add zip unzip`; sudah jadi dependensi paket apk). Zip yang berisi symlink ditolak saat diekstrak.
 
 Baru di 0.4.0:
 - **Berkas baru langsung muncul.** Folder yang dibuka dipantau lewat inotify (tanpa polling, CPU idle nol), jadi berkas yang
@@ -28,6 +30,7 @@ Baru di 0.4.0:
   File > Extract... (Ctrl+E) mengekstrak seluruh arsip atau item terpilih ke folder baru; membuka berkas di dalam arsip
   mengekstraknya ke folder sementara lalu membukanya dengan aplikasi terkait. Jalur absolut atau `..` di dalam arsip ditolak.
 
+![berkas arsip punya ikon sendiri, zip didukung](docs/rfm-v050-zip.png)
 ![dialog New Folder](docs/rfm-v030-dialog.png)
 ![menjelajah arsip seperti folder](docs/rfm-v030-archive.png)
 
