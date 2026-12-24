@@ -17,6 +17,15 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.6.0:
+- **Menu klik kanan** pada berkas/folder (Open, Open With, Cut, Copy, Rename, Delete, Properties) dan pada area kosong (New Folder, New File, Paste, Refresh, Properties).
+- **Open With...** (File menu): masukkan perintah, dan centang "Selalu pakai untuk berkas .ext" untuk menyimpannya di `~/.config/rfm/apps.conf` (baris `ekstensi=perintah`). Aplikasi bawaan baru: PDF memakai `rpdf` (`RFM_PDF_VIEWER`), audio (mp3 ogg opus wav flac m4a aac mid) memakai `rplay` (`RFM_PLAYER`); bila programnya belum terpasang, dicoba `xdg-open`.
+- **Properties** (Alt+Enter): nama, jenis, lokasi, ukuran, waktu ubah, izin, pemilik.
+- **Salin/pindah dengan jendela kemajuan**: persen dan tombol Cancel; bila nama sudah ada muncul pilihan Replace / Skip / Keep Both (opsi "Terapkan ke semua"). Salinan folder ke dalam dirinya sendiri ditolak, berkas setengah jadi dihapus saat dibatalkan.
+
+![menu klik kanan](docs/rfm-v060-context-menu.png)
+![dialog konflik nama](docs/rfm-v060-konflik.png)
+
 Baru di 0.5.0: berkas arsip punya ikon sendiri (kertas dengan ritsleting hijau), jenis "ZIP Archive"/"GZ Archive" di kolom Type, serta dukungan **zip**: jelajah, Extract (Ctrl+E), dan buat (nama berakhiran `.zip` di Create Archive). Pembuatan juga mendukung `.tar.bz2` dan `.tar.xz`. Butuh paket `zip` dan `unzip` (`apk add zip unzip`; sudah jadi dependensi paket apk). Zip yang berisi symlink ditolak saat diekstrak.
 
 Baru di 0.4.0:
