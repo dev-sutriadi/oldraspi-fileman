@@ -1,4 +1,4 @@
-# rfm — pengelola berkas ringan untuk Raspberry Pi 1
+# Ruztpi File Manager (`rfm`)
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 
@@ -16,6 +16,20 @@ yang ada), folder baru (Ctrl+N), berkas kosong baru (Ctrl+Shift+N), tampilkan te
 lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan pilihan (Esc), balik pilihan (Ctrl+I),
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
+
+Baru di 0.4.0:
+- **Berkas baru langsung muncul.** Folder yang dibuka dipantau lewat inotify (tanpa polling, CPU idle nol), jadi berkas yang
+  dibuat, dihapus, atau diganti nama oleh program lain (mis. rpad) tampil otomatis; pilihan dan posisi gulir dipertahankan.
+- **Dialog NT untuk Rename (F2), New Folder (Ctrl+N), New File (Ctrl+Shift+N)**, lengkap dengan tombol OK/Cancel.
+- **Trash bisa dibuka**: View > Open Trash (Ctrl+Shift+T) atau simpul "Trash" di pohon folder. Isinya `~/.local/share/Trash/files`
+  (dengan `info/*.trashinfo`, standar freedesktop). File > Restore from Trash mengembalikan ke lokasi asal tanpa menimpa,
+  File > Empty Trash mengosongkan, Delete di dalam Trash menghapus permanen setelah konfirmasi.
+- **Arsip terintegrasi**: Enter/klik ganda pada `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz` membukanya seperti folder (hanya baca).
+  File > Extract... (Ctrl+E) mengekstrak seluruh arsip atau item terpilih ke folder baru; membuka berkas di dalam arsip
+  mengekstraknya ke folder sementara lalu membukanya dengan aplikasi terkait. Jalur absolut atau `..` di dalam arsip ditolak.
+
+![dialog New Folder](docs/rfm-v030-dialog.png)
+![menjelajah arsip seperti folder](docs/rfm-v030-archive.png)
 
 Tes: `cargo test` (tes gambar dilewati bila font DejaVu Sans tidak terpasang).
 
@@ -53,6 +67,7 @@ curl -LO $B/rfm-armv6-musl -O $B/SHA256SUMS -O $B/rfm.desktop
 sha256sum -c SHA256SUMS --ignore-missing
 sudo install -m755 rfm-armv6-musl /usr/local/bin/rfm
 sudo install -m644 rfm.desktop /usr/share/applications/rfm.desktop
+for n in 16 32 48; do sudo install -Dm644 assets/ruztpi-fileman-$n.png /usr/share/icons/hicolor/${n}x$n/apps/ruztpi-fileman.png; done   # ikon launcher (dari repo)
 rfm            # atau: rfm /folder
 ```
 
@@ -64,9 +79,9 @@ Build dari sumber: `sh armv6/build-armv6-musl.sh` (lihat .github/workflows/armv6
 
 | | rfm | PCManFM 1.4 (Alpine 3.25) |
 |---|---|---|
-| Biner | 789 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
-| Puncak RSS proses QEMU, idle | 36,0 MB (lantai QEMU: busybox 9,6 MB; v2 sebelum tampilan NT: 33,5 MB) | tidak terukur (lihat bawah) |
-| 5.000 berkas | 36,5 MB (v2 sebelumnya: 33,6 MB) | - |
+| Biner | 830 KB (statis, musl) | 192 KB + libfm 0,8 MB + GTK3 8,7 MB; seluruh dependensi ±84 MiB terpasang (termasuk ikon) |
+| Puncak RSS proses QEMU, idle | 35,3 MB (lantai QEMU: busybox 9,6 MB; v0.2.0: 36,0 MB) | tidak terukur (lihat bawah) |
+| 5.000 berkas | 35,7 MB (v0.2.0: 36,5 MB) | - |
 
 Catatan: RSS QEMU memuat cache terjemahan TCG, jadi angka RSS tamu sebenarnya lebih kecil dari selisih 23 MB; ini batas atas.
 PCManFM tidak bisa dijalankan di emulator ini: GTK3 Alpine 3.25 memuat semua gambar/ikon lewat glycin yang butuh `bwrap`

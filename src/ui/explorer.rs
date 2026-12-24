@@ -2,7 +2,7 @@
 //! pohon folder, daftar rinci berkolom, scrollbar, dan status bar.
 use super::icons::{draw_file, draw_folder, draw_tb_icon};
 use super::render::*;
-use crate::filesystem::{self as fsops, Entry};
+use crate::filesystem::{self as fsops, ArcEntry, Entry};
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
@@ -18,7 +18,7 @@ const HDR_H: i32 = 18;
 const SB: i32 = 16;
 const MENU_X: [i32; 4] = [4, 46, 88, 130];
 const MENU_W: i32 = 40;
-const DD_W: i32 = 190;
+const DD_W: i32 = 216;
 const DD_ITEM: i32 = 20;
 const DD_SEP: i32 = 8;
 const BTN: i32 = 24;
@@ -30,6 +30,10 @@ pub(crate) enum Act {
     NewDir,
     NewFile,
     Archive,
+    Extract,
+    OpenTrash,
+    Restore,
+    EmptyTrash,
     GoTo,
     Open,
     Rename,
@@ -67,11 +71,15 @@ const FILE_M: &[Item] = &[
     it("New Folder", "Ctrl+N", Act::NewDir),
     it("New File", "Ctrl+Shift+N", Act::NewFile),
     it("Create Archive...", "Ctrl+T", Act::Archive),
+    it("Extract...", "Ctrl+E", Act::Extract),
     SEP,
     it("Open", "Enter", Act::Open),
     it("Rename", "F2", Act::Rename),
     it("Delete", "Del", Act::Trash),
     it("Delete Permanently", "Shift+Del", Act::DeletePerm),
+    SEP,
+    it("Restore from Trash", "", Act::Restore),
+    it("Empty Trash...", "", Act::EmptyTrash),
     SEP,
     it("Close", "Ctrl+Q", Act::Close),
 ];
@@ -88,6 +96,7 @@ const VIEW_M: &[Item] = &[
     it("Up One Level", "Backspace", Act::Up),
     it("Back", "Alt+Left", Act::Back),
     it("Go To...", "Ctrl+L", Act::GoTo),
+    it("Open Trash", "Ctrl+Shift+T", Act::OpenTrash),
     SEP,
     it("Show Hidden Files", "Ctrl+H", Act::Hidden),
     it("Refresh", "F5", Act::Refresh),
@@ -99,6 +108,18 @@ const VIEW_M: &[Item] = &[
 ];
 const HELP_M: &[Item] = &[it("About rfm", "", Act::About)];
 const MENUS: [(&str, &[Item]); 4] = [("File", FILE_M), ("Edit", EDIT_M), ("View", VIEW_M), ("Help", HELP_M)];
+
+/// Nama folder tujuan ekstrak bawaan: nama arsip tanpa akhiran tar.
+fn archive_stem(name: &str) -> String {
+    let l = name.to_ascii_lowercase();
+    for ext in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".tar"] {
+        if l.ends_with(ext) {
+            let n = &name[..name.len() - ext.len()];
+            return if n.is_empty() { "hasil".into() } else { n.to_string() };
+        }
+    }
+    format!("{name}-hasil")
+}
 
 /// Tombol toolbar; `None` adalah pemisah.
 const TOOLBAR: &[Option<Act>] = &[
@@ -131,7 +152,18 @@ enum Prompt {
     NewFile,
     Goto,
     Archive(Vec<PathBuf>),
+    /// (berkas arsip, anggota yang diekstrak; kosong = semua)
+    Extract(PathBuf, Vec<String>),
     ConfirmDelete(Vec<PathBuf>),
+    EmptyTrash,
+}
+
+/// Arsip yang sedang dijelajahi seperti folder.
+struct ArcView {
+    file: PathBuf,
+    /// Folder di dalam arsip; kosong di akar, selain itu berakhiran "/".
+    inner: String,
+    all: Vec<ArcEntry>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -177,6 +209,7 @@ pub(crate) struct App {
     menu: Option<(usize, Option<usize>)>,
     drag: Option<Drag>,
     last_click: (u32, i32, usize),
+    arc: Option<ArcView>,
 }
 
 fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
@@ -217,13 +250,72 @@ impl App {
             menu: None,
             drag: None,
             last_click: (0, 0, usize::MAX),
+            arc: None,
         };
         a.arrive();
         a
     }
 
     pub(crate) fn title(&self) -> String {
-        format!("Exploring - {}", self.cwd.display())
+        if self.in_trash() {
+            return "Ruztpi File Manager - Trash".into();
+        }
+        format!("Ruztpi File Manager - {}", self.shown_path())
+    }
+
+    /// Jalur yang ditampilkan di address bar; di dalam arsip berbentuk `/jalur/arsip.tar.gz/folder`.
+    fn shown_path(&self) -> String {
+        match &self.arc {
+            Some(a) => format!("{}/{}", a.file.display(), a.inner.trim_end_matches('/')),
+            None => self.cwd.to_string_lossy().into_owned(),
+        }
+    }
+
+    fn in_trash(&self) -> bool {
+        self.arc.is_none() && self.cwd == fsops::trash_files_dir()
+    }
+
+    /// Folder nyata yang perlu dipantau perubahannya (tidak ada saat menjelajah arsip).
+    pub(crate) fn watch_path(&self) -> Option<PathBuf> {
+        if self.arc.is_some() {
+            None
+        } else {
+            Some(self.cwd.clone())
+        }
+    }
+
+    /// Segarkan daftar karena isi folder berubah di luar rfm; pilihan, kursor, dan gulir dipertahankan.
+    pub(crate) fn reload_keep(&mut self) {
+        if self.arc.is_some() {
+            return;
+        }
+        if std::fs::read_dir(&self.cwd).is_err() {
+            // folder yang sedang dibuka hilang: naik ke induk terdekat yang masih ada
+            let mut p = self.cwd.clone();
+            while !p.is_dir() && p.pop() {}
+            if p.as_os_str().is_empty() {
+                p = PathBuf::from("/");
+            }
+            self.msg = "Folder yang dibuka sudah tidak ada".into();
+            self.go(p, None);
+            return;
+        }
+        let names: Vec<String> = self.sel.iter().filter_map(|&i| self.entries.get(i)).map(|e| e.name.clone()).collect();
+        let cur = self.entries.get(self.cur).map(|e| e.name.clone());
+        let top = self.entries.get(self.scroll).map(|e| e.name.clone());
+        self.rebuild_tree();
+        match fsops::list_dir(&self.cwd, self.hidden) {
+            Ok(e) => self.entries = e,
+            Err(_) => return,
+        }
+        self.sort_entries();
+        let at = |n: &str, es: &[Entry]| es.iter().position(|e| e.name == n);
+        self.sel = names.iter().filter_map(|n| at(n, &self.entries)).collect();
+        let last = self.entries.len().saturating_sub(1);
+        self.cur = cur.and_then(|n| at(&n, &self.entries)).unwrap_or(self.cur.min(last));
+        self.anchor = self.cur;
+        self.scroll = top.and_then(|n| at(&n, &self.entries)).unwrap_or(self.scroll);
+        self.scroll = self.scroll.min(self.entries.len().saturating_sub(self.list_vis()));
     }
 
     // ---------- geometri ----------
@@ -314,6 +406,7 @@ impl App {
     fn rebuild_tree(&mut self) {
         self.tree.clear();
         self.push_node(PathBuf::from("/"), "/".into(), 0);
+        self.tree.push(TNode { path: fsops::trash_files_dir(), name: "Trash".into(), depth: 0, expanded: false, has: false });
         let max = self.tree.len().saturating_sub(self.tree_vis());
         self.tscroll = self.tscroll.min(max);
     }
@@ -331,11 +424,19 @@ impl App {
         }
     }
     fn load(&mut self, select: Option<&str>) {
-        match fsops::list_dir(&self.cwd, self.hidden) {
-            Ok(e) => self.entries = e,
-            Err(e) => {
-                self.msg = format!("Gagal membuka: {e}");
-                self.entries.clear();
+        if let Some(a) = &self.arc {
+            let mut e = fsops::archive_children(&a.all, &a.inner);
+            if !self.hidden {
+                e.retain(|x| !x.name.starts_with('.'));
+            }
+            self.entries = e;
+        } else {
+            match fsops::list_dir(&self.cwd, self.hidden) {
+                Ok(e) => self.entries = e,
+                Err(e) => {
+                    self.msg = format!("Gagal membuka: {e}");
+                    self.entries.clear();
+                }
             }
         }
         self.sort_entries();
@@ -372,6 +473,7 @@ impl App {
             self.msg = "Tidak bisa membuka folder itu".into();
             return;
         }
+        self.arc = None;
         let old = std::mem::replace(&mut self.cwd, p);
         if old != self.cwd {
             self.back.push(old);
@@ -382,7 +484,46 @@ impl App {
             self.load(select);
         }
     }
+    fn enter_archive(&mut self, path: PathBuf) {
+        match fsops::list_archive(&path) {
+            Ok(all) => {
+                let old = std::mem::replace(&mut self.cwd, path.clone());
+                if old != self.cwd && self.arc.is_none() {
+                    self.back.push(old);
+                }
+                self.arc = Some(ArcView { file: path, inner: String::new(), all });
+                self.msg.clear();
+                self.arrive();
+            }
+            Err(e) => self.msg = format!("Gagal membuka arsip: {e}"),
+        }
+    }
     fn up(&mut self) {
+        if let Some(a) = self.arc.as_mut() {
+            if a.inner.is_empty() {
+                let file = a.file.clone();
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+                if let Some(par) = file.parent() {
+                    if self.back.last().map(|b| b.as_path()) == Some(par) {
+                        self.back.pop();
+                    }
+                    self.arc = None;
+                    self.cwd = par.to_path_buf();
+                    self.msg.clear();
+                    self.arrive();
+                    self.load(name.as_deref());
+                }
+            } else {
+                let trimmed = a.inner.trim_end_matches('/');
+                let (parent, last) = match trimmed.rfind('/') {
+                    Some(i) => (trimmed[..=i].to_string(), trimmed[i + 1..].to_string()),
+                    None => (String::new(), trimmed.to_string()),
+                };
+                a.inner = parent;
+                self.load(Some(&last));
+            }
+            return;
+        }
         if let Some(par) = self.cwd.parent() {
             let name = self.cwd.file_name().map(|n| n.to_string_lossy().into_owned());
             self.go(par.to_path_buf(), name.as_deref());
@@ -390,16 +531,35 @@ impl App {
     }
     fn go_back(&mut self) {
         if let Some(p) = self.back.pop() {
+            self.arc = None;
             self.cwd = p;
             self.msg.clear();
             self.arrive();
         }
     }
     fn open_cur(&mut self) {
-        let Some(e) = self.entries.get(self.cur) else { return };
+        let Some(e) = self.entries.get(self.cur).cloned() else { return };
+        if let Some(a) = &self.arc {
+            if e.is_dir {
+                let inner = format!("{}{}/", a.inner, e.name);
+                if let Some(a) = self.arc.as_mut() {
+                    a.inner = inner;
+                }
+                self.load(None);
+            } else {
+                let member = format!("{}{}", a.inner, e.name);
+                match fsops::extract_member_temp(&a.file, &member).and_then(|p| fsops::open(&p)) {
+                    Ok(()) => self.msg = format!("Dibuka dari arsip: {}", e.name),
+                    Err(err) => self.msg = format!("Gagal membuka dari arsip: {err}"),
+                }
+            }
+            return;
+        }
         let p = self.cwd.join(&e.name);
         if e.is_dir {
             self.go(p, None);
+        } else if fsops::is_archive_name(&e.name) {
+            self.enter_archive(p);
         } else if let Err(err) = fsops::open(&p) {
             self.msg = format!("Gagal membuka: {err}");
         }
@@ -415,6 +575,7 @@ impl App {
         };
         match std::fs::canonicalize(&p) {
             Ok(c) if c.is_dir() => self.go(c, None),
+            Ok(c) if c.is_file() && fsops::is_archive_name(&c.to_string_lossy()) => self.enter_archive(c),
             Ok(c) if c.is_file() => match fsops::open(&c) {
                 Ok(()) => self.msg = format!("Dibuka: {}", c.display()),
                 Err(e) => self.msg = format!("Gagal membuka: {e}"),
@@ -471,14 +632,24 @@ impl App {
     }
 
     // ---------- aksi ----------
+    /// Berkas arsip yang sedang menjadi kursor di folder biasa.
+    fn cur_archive(&self) -> Option<PathBuf> {
+        if self.arc.is_some() || !self.has_sel() {
+            return None;
+        }
+        self.entries.get(self.cur).filter(|e| !e.is_dir && fsops::is_archive_name(&e.name)).map(|e| self.cwd.join(&e.name))
+    }
     fn enabled(&self, a: Act) -> bool {
+        let ro = self.arc.is_some(); // isi arsip hanya bisa dibaca
         match a {
             Act::Back => !self.back.is_empty(),
             Act::Up => self.cwd.parent().is_some(),
-            Act::Cut | Act::Copy | Act::Trash | Act::DeletePerm | Act::Archive => self.has_sel(),
-            Act::Open | Act::Rename => self.has_sel(),
-            Act::ClearSel => self.has_sel(),
-            Act::Paste => self.clip.is_some(),
+            Act::NewDir | Act::NewFile => !ro,
+            Act::Cut | Act::Copy | Act::Trash | Act::DeletePerm | Act::Archive | Act::Rename => !ro && self.has_sel(),
+            Act::Open | Act::ClearSel => self.has_sel(),
+            Act::Paste => !ro && self.clip.is_some(),
+            Act::Extract => ro || self.cur_archive().is_some(),
+            Act::Restore => self.in_trash() && self.has_sel(),
             Act::SelectAll | Act::Invert => !self.entries.is_empty(),
             _ => true,
         }
@@ -521,6 +692,27 @@ impl App {
                     self.prompt = Some((Prompt::Rename(self.cwd.join(&e.name)), e.name.clone()));
                 }
             }
+            Act::Extract => {
+                let (file, members) = match &self.arc {
+                    Some(a) => {
+                        let m = self.sel.iter().filter_map(|&i| self.entries.get(i)).map(|e| format!("{}{}", a.inner, e.name)).collect();
+                        (a.file.clone(), m)
+                    }
+                    None => match self.cur_archive() {
+                        Some(f) => (f, vec![]),
+                        None => return,
+                    },
+                };
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.prompt = Some((Prompt::Extract(file, members), archive_stem(&name)));
+            }
+            Act::OpenTrash => match fsops::ensure_trash_dirs() {
+                Ok(()) => self.go(fsops::trash_files_dir(), None),
+                Err(e) => self.msg = format!("Tidak bisa membuka Trash: {e}"),
+            },
+            Act::Restore => self.do_restore(),
+            Act::EmptyTrash => self.prompt = Some((Prompt::EmptyTrash, String::new())),
+            Act::Trash if self.in_trash() => self.prompt = Some((Prompt::ConfirmDelete(self.targets()), String::new())),
             Act::Trash => self.do_trash(),
             Act::DeletePerm => self.prompt = Some((Prompt::ConfirmDelete(self.targets()), String::new())),
             Act::Close => self.quit = true,
@@ -550,6 +742,20 @@ impl App {
                 self.rebuild_tree();
                 self.load(None);
             }
+            Act::Refresh if self.arc.is_some() => {
+                if let Some(file) = self.arc.as_ref().map(|a| a.file.clone()) {
+                    match fsops::list_archive(&file) {
+                        Ok(all) => {
+                            if let Some(a) = self.arc.as_mut() {
+                                a.all = all;
+                            }
+                            self.load(None);
+                            self.msg = "Arsip dimuat ulang".into();
+                        }
+                        Err(e) => self.msg = format!("Gagal membaca arsip: {e}"),
+                    }
+                }
+            }
             Act::Refresh => {
                 let keep = self.entries.get(self.cur).map(|e| e.name.clone());
                 self.rebuild_tree();
@@ -562,14 +768,16 @@ impl App {
             Act::SortSize => self.set_sort(SortKey::Size),
             Act::SortType => self.set_sort(SortKey::Type),
             Act::SortDate => self.set_sort(SortKey::Date),
-            Act::About => self.msg = format!("rfm {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
+            Act::About => self.msg = format!("Ruztpi File Manager {} - pengelola berkas ringan untuk Raspberry Pi 1 (Rust, X11)", env!("CARGO_PKG_VERSION")),
         }
     }
     fn do_permanent_delete(&mut self, paths: Vec<PathBuf>) {
         let mut ok = 0usize;
         let mut errors = Vec::new();
+        let trash = self.in_trash();
         for path in paths {
-            match fsops::remove_permanently(&path) {
+            let r = if trash { fsops::purge_from_trash(&path) } else { fsops::remove_permanently(&path) };
+            match r {
                 Ok(()) => ok += 1,
                 Err(e) => errors.push(format!("{}: {e}", path.display())),
             }
@@ -609,7 +817,27 @@ impl App {
         }
         self.msg = match err {
             Some(e) => format!("{ok} ke tempat sampah, galat: {e}"),
-            None => format!("{ok} item dipindah ke tempat sampah"),
+            None => format!("{ok} item dipindah ke Trash (buka lewat View > Open Trash)"),
+        };
+    }
+    fn do_restore(&mut self) {
+        let (mut ok, mut errors) = (0usize, Vec::new());
+        let mut last = None;
+        for p in self.targets() {
+            match fsops::restore_from_trash(&p) {
+                Ok(d) => {
+                    ok += 1;
+                    last = Some(d);
+                }
+                Err(e) => errors.push(format!("{}: {e}", p.file_name().unwrap_or_default().to_string_lossy())),
+            }
+        }
+        self.load(None);
+        self.rebuild_tree();
+        self.msg = match (errors.is_empty(), last) {
+            (true, Some(d)) => format!("{ok} item dipulihkan, mis. ke {}", d.display()),
+            (true, None) => "Tidak ada yang dipulihkan".into(),
+            (false, _) => format!("{ok} dipulihkan; gagal: {}", errors.join("; ")),
         };
     }
     fn do_paste(&mut self) {
@@ -629,7 +857,31 @@ impl App {
     }
     fn finish_prompt(&mut self) {
         let Some((kind, text)) = self.prompt.take() else { return };
-        if let Prompt::ConfirmDelete(_) = kind {
+        if matches!(kind, Prompt::ConfirmDelete(_) | Prompt::EmptyTrash) {
+            return;
+        }
+        if let Prompt::Extract(archive, members) = kind {
+            let t = text.trim();
+            if t.is_empty() {
+                self.msg = "Folder tujuan tidak valid".into();
+                return;
+            }
+            let base = archive.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.cwd.clone());
+            let dest = if let Some(rest) = t.strip_prefix('~') {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest.trim_start_matches('/'))).unwrap_or(base.join(t))
+            } else {
+                base.join(t) // jalur absolut menggantikan base
+            };
+            match fsops::extract_archive(&archive, &dest, &members) {
+                Ok(()) => {
+                    if self.arc.is_none() {
+                        self.rebuild_tree();
+                        self.load(None);
+                    }
+                    self.msg = format!("Diekstrak ke {}", dest.display());
+                }
+                Err(e) => self.msg = format!("Gagal mengekstrak: {e}"),
+            }
             return;
         }
         if matches!(kind, Prompt::Goto) {
@@ -665,7 +917,7 @@ impl App {
                     std::fs::rename(&p, &dest)
                 }
             }
-            Prompt::Goto | Prompt::Archive(_) | Prompt::ConfirmDelete(_) => unreachable!(),
+            Prompt::Goto | Prompt::Archive(_) | Prompt::Extract(..) | Prompt::ConfirmDelete(_) | Prompt::EmptyTrash => unreachable!(),
         };
         match r {
             Ok(()) => {
@@ -677,38 +929,57 @@ impl App {
         }
     }
 
-    fn confirm_delete(&mut self, yes: bool) {
-        if let Some((Prompt::ConfirmDelete(paths), _)) = self.prompt.take() {
-            if yes {
-                self.do_permanent_delete(paths);
-            } else {
-                self.msg = "Penghapusan permanen dibatalkan".into();
+    fn is_confirm(&self) -> bool {
+        matches!(self.prompt, Some((Prompt::ConfirmDelete(_) | Prompt::EmptyTrash, _)))
+    }
+    fn confirm(&mut self, yes: bool) {
+        match self.prompt.take() {
+            Some((Prompt::ConfirmDelete(paths), _)) => {
+                if yes {
+                    self.do_permanent_delete(paths);
+                } else {
+                    self.msg = "Penghapusan permanen dibatalkan".into();
+                }
             }
+            Some((Prompt::EmptyTrash, _)) => {
+                if yes {
+                    self.msg = match fsops::empty_trash() {
+                        Ok(n) => format!("Trash dikosongkan ({n} item dihapus permanen)"),
+                        Err(e) => format!("Gagal mengosongkan Trash: {e}"),
+                    };
+                    self.rebuild_tree();
+                    self.load(None);
+                } else {
+                    self.msg = "Pengosongan Trash dibatalkan".into();
+                }
+            }
+            other => self.prompt = other,
         }
     }
 
     // ---------- input ----------
     pub(crate) fn key(&mut self, ks: u32, shift: bool, ctrl: bool, alt: bool) {
         // Mengetik di kotak isian (address, ganti nama, folder baru)
-        if let Some((Prompt::ConfirmDelete(_), _)) = self.prompt.as_ref() {
+        if self.is_confirm() {
             match ks {
-                0x79 | 0x59 => self.confirm_delete(true),
-                0x6e | 0x4e | 0xff1b => self.confirm_delete(false),
+                0x79 | 0x59 => self.confirm(true),
+                0x6e | 0x4e | 0xff1b => self.confirm(false),
                 _ => {}
             }
             return;
         }
         if self.prompt.is_some() {
             match ks {
-                0xff0d => self.finish_prompt(),
+                0xff0d | 0xff8d => self.finish_prompt(),
                 0xff1b => self.prompt = None,
                 0xff08 => {
                     if let Some((_, t)) = self.prompt.as_mut() {
                         t.pop();
                     }
                 }
-                0x20..=0x7e | 0xa0..=0xff if !ctrl => {
-                    if let (Some((_, t)), Some(c)) = (self.prompt.as_mut(), char::from_u32(ks)) {
+                0x20..=0x7e | 0xa0..=0xff | 0x100_0100..=0x110_ffff if !ctrl => {
+                    let cp = if ks >= 0x100_0000 { ks - 0x100_0000 } else { ks };
+                    if let (Some((_, t)), Some(c)) = (self.prompt.as_mut(), char::from_u32(cp)) {
                         t.push(c);
                     }
                 }
@@ -785,7 +1056,9 @@ impl App {
             (0x68 | 0x48, true, _) => self.exec(Act::Hidden),
             (0x6e | 0x4e, true, _) if shift => self.exec(Act::NewFile),
             (0x6e | 0x4e, true, _) => self.exec(Act::NewDir),
+            (0x74 | 0x54, true, _) if shift => self.exec(Act::OpenTrash),
             (0x74 | 0x54, true, _) => self.exec(Act::Archive),
+            (0x65 | 0x45, true, _) => self.exec(Act::Extract),
             (0x69 | 0x49, true, _) => self.exec(Act::Invert),
             (0xff1b, ..) => self.exec(Act::ClearSel),
             (0x6c | 0x4c, true, _) => self.exec(Act::GoTo),
@@ -811,14 +1084,14 @@ impl App {
         if self.is_dialog() {
             let (ok, cancel) = self.dialog_buttons();
             if inside(x, y, ok) {
-                if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) {
-                    self.confirm_delete(true);
+                if self.is_confirm() {
+                    self.confirm(true);
                 } else {
                     self.finish_prompt();
                 }
             } else if inside(x, y, cancel) {
-                if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) {
-                    self.confirm_delete(false);
+                if self.is_confirm() {
+                    self.confirm(false);
                 } else {
                     self.prompt = None;
                 }
@@ -1064,11 +1337,11 @@ impl App {
     }
 
     fn is_dialog(&self) -> bool {
-        matches!(self.prompt, Some((Prompt::Archive(_) | Prompt::ConfirmDelete(_), _)))
+        self.prompt.as_ref().is_some_and(|(p, _)| !matches!(p, Prompt::Goto))
     }
     fn dialog_rect(&self) -> (i32, i32, i32, i32) {
         let mw = (self.w - 24).clamp(240, 420);
-        let mh = if matches!(self.prompt, Some((Prompt::ConfirmDelete(_), _))) { 124 } else { 156 };
+        let mh = if self.is_confirm() { 124 } else { 156 };
         ((self.w - mw) / 2, ((self.h - mh) / 2).max(0), mw, mh)
     }
     /// (OK/Yes, Cancel/No)
@@ -1092,25 +1365,41 @@ impl App {
         fb.rect(x, y, w, h, FACE);
         fb.raised(x, y, w, h);
         fb.rect(x + 3, y + 3, w - 6, 18, NAVY);
-        let (title, yes, no) = match kind {
-            Prompt::ConfirmDelete(_) => ("Permanent deletion", "Yes", "No"),
-            _ => ("Create archive", "OK", "Cancel"),
+        let (title, label, hint, yes, no) = match kind {
+            Prompt::ConfirmDelete(_) => ("Permanent deletion", "", "", "Yes", "No"),
+            Prompt::EmptyTrash => ("Empty Trash", "", "", "Yes", "No"),
+            Prompt::NewDir => ("New Folder", "Nama folder:", "Tekan Enter untuk membuat", "OK", "Cancel"),
+            Prompt::NewFile => ("New File", "Nama berkas:", "Tekan Enter untuk membuat", "OK", "Cancel"),
+            Prompt::Rename(_) => ("Rename", "Nama baru:", "Nama yang sudah ada tidak ditimpa", "OK", "Cancel"),
+            Prompt::Archive(_) => ("Create archive", "Nama arsip:", "Akhiran .tar atau .tar.gz", "OK", "Cancel"),
+            Prompt::Extract(..) => ("Extract", "Folder tujuan:", "Relatif ke folder arsip, atau jalur absolut", "OK", "Cancel"),
+            Prompt::Goto => ("", "", "", "OK", "Cancel"),
+        };
+        let hint_owned;
+        let hint = if let Prompt::Extract(_, m) = kind {
+            hint_owned = if m.is_empty() { "Seluruh arsip. Relatif ke folder arsip atau jalur absolut".to_string() } else { format!("{} item terpilih. Relatif ke folder arsip atau jalur absolut", m.len()) };
+            hint_owned.as_str()
+        } else {
+            hint
         };
         ui.text(fb, x + 8, y + 16, title, WHITE, w - 16);
         match kind {
-            Prompt::Archive(_) => {
-                ui.text(fb, x + 14, y + 44, "Nama arsip:", DK, w - 28);
-                fb.rect(x + 12, y + 52, w - 24, 22, WHITE);
-                fb.sunken(x + 12, y + 52, w - 24, 22);
-                let used = ui.text(fb, x + 18, y + 67, value, DK, w - 40);
-                fb.rect(x + 18 + used, y + 55, 1, 16, DK);
-                ui.text(fb, x + 14, y + 92, "Akhiran .tar atau .tar.gz", SH, w - 28);
-            }
             Prompt::ConfirmDelete(paths) => {
                 ui.text(fb, x + 14, y + 46, &format!("Hapus permanen {} item?", paths.len()), DK, w - 28);
                 ui.text(fb, x + 14, y + 66, "Tindakan ini tidak bisa dibatalkan.", DK, w - 28);
             }
-            _ => {}
+            Prompt::EmptyTrash => {
+                ui.text(fb, x + 14, y + 46, "Kosongkan Trash?", DK, w - 28);
+                ui.text(fb, x + 14, y + 66, "Semua isinya dihapus permanen.", DK, w - 28);
+            }
+            _ => {
+                ui.text(fb, x + 14, y + 44, label, DK, w - 28);
+                fb.rect(x + 12, y + 52, w - 24, 22, WHITE);
+                fb.sunken(x + 12, y + 52, w - 24, 22);
+                let used = ui.text(fb, x + 18, y + 67, value, DK, w - 40);
+                fb.rect(x + 18 + used.min(w - 40), y + 55, 1, 16, DK);
+                ui.text(fb, x + 14, y + 92, hint, SH, w - 28);
+            }
         }
         let (ok, cancel) = self.dialog_buttons();
         self.draw_button(ui, fb, ok, yes, true);
@@ -1199,7 +1488,7 @@ impl App {
         fb.sunken(60, ADDR_Y + 3, fw, 20);
         let (txt, editing) = match &self.prompt {
             Some((Prompt::Goto, t)) => (t.clone(), true),
-            _ => (self.cwd.to_string_lossy().into_owned(), false),
+            _ => (self.shown_path(), false),
         };
         let used = ui.text(fb, 66, ADDR_Y + 17, &txt, DK, fw - 12);
         if editing {
@@ -1343,14 +1632,13 @@ impl App {
         let (p3, p2) = (130, 110);
         let p1 = (w - p2 - p3 - 8).max(40);
         let left = match &self.prompt {
-            Some((Prompt::NewDir, t)) => format!("New folder: {t}_"),
-            Some((Prompt::NewFile, t)) => format!("New file: {t}_"),
-            Some((Prompt::Rename(_), t)) => format!("Rename: {t}_"),
             Some((Prompt::Goto, _)) => "Go to: ketik jalur lalu tekan Enter".to_string(),
-            Some((Prompt::Archive(_) | Prompt::ConfirmDelete(_), _)) => "Isi dialog lalu tekan Enter / Y, atau Esc".to_string(),
+            Some(_) => "Isi dialog lalu tekan Enter (atau Y), atau Esc".to_string(),
             None if !self.msg.is_empty() => self.msg.clone(),
             None => {
-                if self.sel.is_empty() {
+                if self.sel.is_empty() && self.in_trash() {
+                    format!("{} object(s) di Trash", self.entries.len())
+                } else if self.sel.is_empty() {
                     format!("{} object(s)", self.entries.len())
                 } else {
                     format!("{} of {} object(s) selected", self.sel.len(), self.entries.len())
@@ -1561,6 +1849,149 @@ mod tests {
         a.prompt = Some((Prompt::Goto, "/tmp".into()));
         a.key(0xff0d, false, false, false);
         assert_eq!(a.cwd, PathBuf::from("/tmp"));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn external_changes_are_picked_up_and_selection_kept() {
+        let d = tmp("reload");
+        fs::write(d.join("a.txt"), "1").unwrap();
+        fs::write(d.join("c.txt"), "1").unwrap();
+        let mut a = app(&d);
+        a.select_only(1); // c.txt
+        fs::write(d.join("b-dari-rpad.txt"), "baru").unwrap();
+        a.reload_keep();
+        let names: Vec<_> = a.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["a.txt", "b-dari-rpad.txt", "c.txt"]);
+        assert_eq!(a.entries[*a.sel.iter().next().unwrap()].name, "c.txt");
+        fs::remove_file(d.join("a.txt")).unwrap();
+        a.reload_keep();
+        assert_eq!(a.entries.len(), 2);
+        assert_eq!(a.entries[a.cur].name, "c.txt");
+        // folder yang dibuka dihapus: pindah ke induk
+        fs::create_dir(d.join("sub")).unwrap();
+        a.go(d.join("sub"), None);
+        fs::remove_dir(d.join("sub")).unwrap();
+        a.reload_keep();
+        assert_eq!(a.cwd, d);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn every_prompt_except_goto_is_a_dialog_with_buttons() {
+        let d = tmp("dialogs");
+        fs::write(d.join("f.txt"), "x").unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        for act in [Act::NewDir, Act::NewFile, Act::Rename, Act::Archive] {
+            a.exec(act);
+            assert!(a.is_dialog(), "dialog untuk aksi");
+            let (_, cancel) = a.dialog_buttons();
+            a.click(cancel.0 + 3, cancel.1 + 3, false, false, 1);
+            assert!(a.prompt.is_none());
+        }
+        a.exec(Act::GoTo);
+        assert!(!a.is_dialog());
+        a.prompt = None;
+        // rename lewat tombol OK
+        a.select_only(0);
+        a.exec(Act::Rename);
+        a.key(0xff08, false, false, false); // hapus "t"
+        a.key(0x74, false, false, false);
+        a.key(0x73, false, false, false); // "s"
+        let (ok, _) = a.dialog_buttons();
+        a.click(ok.0 + 3, ok.1 + 3, false, false, 2);
+        assert!(d.join("f.txts").exists() && !d.join("f.txt").exists(), "{}", a.msg);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn browse_and_extract_tar_archive_like_a_folder() {
+        if std::process::Command::new("tar").arg("--version").output().is_err() {
+            return;
+        }
+        let d = tmp("arcview");
+        fs::create_dir_all(d.join("src/inner")).unwrap();
+        fs::write(d.join("src/top.txt"), "atas").unwrap();
+        fs::write(d.join("src/inner/deep.txt"), "dalam").unwrap();
+        assert!(std::process::Command::new("tar").arg("-czf").arg(d.join("paket.tar.gz")).arg("-C").arg(d.join("src")).arg(".").status().unwrap().success());
+        fs::remove_dir_all(d.join("src")).unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        a.open_cur(); // Enter pada arsip: masuk ke dalamnya
+        assert!(a.arc.is_some(), "{}", a.msg);
+        let names: Vec<_> = a.entries.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
+        assert_eq!(names, [("inner", true), ("top.txt", false)]);
+        assert!(a.shown_path().ends_with("paket.tar.gz/"), "{}", a.shown_path());
+        // aksi tulis dinonaktifkan
+        for act in [Act::NewDir, Act::NewFile, Act::Trash, Act::DeletePerm, Act::Rename, Act::Paste, Act::Cut] {
+            assert!(!a.enabled(act));
+        }
+        a.select_only(0);
+        a.open_cur();
+        assert_eq!(a.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["deep.txt"]);
+        a.up();
+        assert_eq!(a.arc.as_ref().unwrap().inner, "");
+        assert_eq!(a.entries[a.cur].name, "inner");
+        // ekstrak semuanya ke folder baru lewat dialog
+        a.sel.clear();
+        a.exec(Act::Extract);
+        assert!(matches!(a.prompt, Some((Prompt::Extract(..), _))));
+        assert_eq!(a.prompt.as_ref().unwrap().1, "paket");
+        a.finish_prompt();
+        assert_eq!(fs::read_to_string(d.join("paket/inner/deep.txt")).unwrap(), "dalam", "{}", a.msg);
+        // ekstrak sebagian
+        a.select_only(1); // top.txt
+        a.exec(Act::Extract);
+        a.prompt.as_mut().unwrap().1 = "sebagian".into();
+        a.finish_prompt();
+        assert!(d.join("sebagian/top.txt").exists() && !d.join("sebagian/inner").exists(), "{}", a.msg);
+        // naik dari akar arsip kembali ke folder dan memilih arsipnya
+        a.up();
+        assert!(a.arc.is_none());
+        assert_eq!(a.cwd, d);
+        assert_eq!(a.entries[a.cur].name, "paket.tar.gz");
+        // Extract dari folder biasa untuk berkas arsip yang dipilih
+        a.select_only(a.cur);
+        assert!(a.enabled(Act::Extract));
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn trash_can_be_opened_restored_and_emptied() {
+        let d = tmp("trashui");
+        let data = d.join("data");
+        std::env::set_var("XDG_DATA_HOME", &data);
+        fs::write(d.join("hapus.txt"), "x").unwrap();
+        fs::write(d.join("lain.txt"), "y").unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        a.exec(Act::Trash);
+        assert!(!d.join("hapus.txt").exists());
+        assert!(a.msg.contains("Open Trash"), "{}", a.msg);
+        a.exec(Act::OpenTrash);
+        assert!(a.in_trash());
+        assert_eq!(a.entries.len(), 1);
+        assert_eq!(a.title(), "Ruztpi File Manager - Trash");
+        assert!(a.tree.iter().any(|n| n.name == "Trash"));
+        // Delete di Trash meminta konfirmasi (permanen), Restore mengembalikan
+        a.select_only(0);
+        a.exec(Act::Trash);
+        assert!(matches!(a.prompt, Some((Prompt::ConfirmDelete(_), _))));
+        a.key(0x6e, false, false, false);
+        assert_eq!(a.entries.len(), 1);
+        a.exec(Act::Restore);
+        assert!(d.join("hapus.txt").exists(), "{}", a.msg);
+        assert!(a.entries.is_empty());
+        // kosongkan Trash
+        a.go(d.clone(), None);
+        a.select_only(a.entries.iter().position(|e| e.name == "lain.txt").unwrap());
+        a.exec(Act::Trash);
+        a.exec(Act::EmptyTrash);
+        assert!(matches!(a.prompt, Some((Prompt::EmptyTrash, _))));
+        a.key(0x79, false, false, false);
+        assert!(fs::read_dir(data.join("Trash/files")).unwrap().next().is_none(), "{}", a.msg);
+        assert!(fs::read_dir(data.join("Trash/info")).unwrap().next().is_none());
         let _ = fs::remove_dir_all(d);
     }
 

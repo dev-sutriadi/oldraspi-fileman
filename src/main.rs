@@ -1,8 +1,12 @@
 //! rfm: pengelola berkas ringan gaya Explorer NT. Render CPU ke framebuffer, tampil lewat X11 (x11rb murni Rust).
 mod filesystem;
+mod ruztpi;
 mod ui;
+mod watch;
 
+use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use ui::{present, App, Fb, Out, Ui};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xproto::*;
@@ -48,6 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wm_protocols = conn.intern_atom(false, b"WM_PROTOCOLS")?.reply()?.atom;
     let wm_delete = conn.intern_atom(false, b"WM_DELETE_WINDOW")?.reply()?.atom;
     conn.change_property32(PropMode::REPLACE, win, wm_protocols, AtomEnum::ATOM, &[wm_delete])?;
+    let net_wm_icon = conn.intern_atom(false, b"_NET_WM_ICON")?.reply()?.atom;
+    conn.change_property32(PropMode::REPLACE, win, net_wm_icon, AtomEnum::CARDINAL, &ruztpi::net_wm_icon())?;
     conn.map_window(win)?;
     // Beberapa window manager ringan tidak langsung memberi fokus saat jendela muncul.
     // Minta fokus secara eksplisit agar navigasi panah langsung bekerja.
@@ -72,10 +78,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(start, W0 as i32, H0 as i32);
     let mut title = String::new();
 
+    // Pantau folder yang sedang dibuka supaya berkas baru (mis. dari rpad) langsung muncul.
+    let mut watcher = watch::Watcher::new();
+    let xfd = conn.stream().as_raw_fd();
+    let mut reload_at: Option<Instant> = None;
+
     'main: loop {
         let mut dirty = false;
-        let mut ev = Some(conn.wait_for_event()?);
-        while let Some(e) = ev.take() {
+        while let Some(e) = conn.poll_for_event()? {
             match e {
                 Event::Expose(_) => dirty = true,
                 Event::ConfigureNotify(c) => {
@@ -116,7 +126,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => {}
             }
-            ev = conn.poll_for_event()?;
+        }
+        if let Some(w) = watcher.as_mut() {
+            let want = app.watch_path();
+            if want.as_deref() != w.path() {
+                w.set(want.as_deref());
+            }
+            if w.drain() && reload_at.is_none() {
+                reload_at = Some(Instant::now() + Duration::from_millis(150)); // gabung kejadian beruntun
+            }
+        }
+        if reload_at.is_some_and(|t| Instant::now() >= t) {
+            reload_at = None;
+            app.reload_keep();
+            dirty = true;
         }
         if app.quit {
             break;
@@ -130,6 +153,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.draw(&mut ui, &mut fb);
             present(&conn, win, gc, &fb, out, maxreq)?;
         }
+        // Tidur sampai ada kejadian X, kejadian berkas, atau batas debounce. Tidak ada polling.
+        let mut fds = [
+            libc::pollfd { fd: xfd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: watcher.as_ref().map_or(-1, |w| w.fd()), events: libc::POLLIN, revents: 0 },
+        ];
+        let timeout = reload_at.map_or(-1, |t| t.saturating_duration_since(Instant::now()).as_millis().clamp(1, 1000) as i32);
+        unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
     }
+    filesystem::cleanup_temp();
     Ok(())
 }
