@@ -100,6 +100,7 @@ version = "0.5.0"
 dependencies = [
  "fontdue",
  "libc",
+ "ruztpi-icons",
  "x11rb",
 ]
 
@@ -115,6 +116,11 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys",
 ]
+
+[[package]]
+name = "ruztpi-icons"
+version = "0.1.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.1.0#9942a91800fd6ed5eff076db6e11bfd721289330"
 
 [[package]]
 name = "ttf-parser"

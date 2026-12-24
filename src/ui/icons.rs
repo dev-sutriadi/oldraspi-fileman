@@ -31,21 +31,15 @@ pub(crate) fn draw_file(fb: &mut Fb, x: i32, y: i32) {
     }
 }
 
-/// Ikon berkas arsip (tar, tgz, zip, ...): kertas dengan pita hijau dan ritsleting.
+/// Ikon berkas arsip dari set bersama `ruztpi-icons` (satu karakter satu piksel, spasi transparan).
 pub(crate) fn draw_archive(fb: &mut Fb, x: i32, y: i32) {
-    fb.rect(x + 3, y + 1, 10, 14, DK);
-    fb.rect(x + 4, y + 2, 8, 12, WHITE);
-    fb.rect(x + 4, y + 2, 8, 3, NAVY);
-    // ritsleting di tengah: gigi hitam-putih bergantian
-    for i in 0..5 {
-        fb.rect(x + 7, y + 2 + i * 2, 1, 1, WHITE);
-        fb.rect(x + 8, y + 3 + i * 2, 1, 1, WHITE);
-        fb.rect(x + 7, y + 3 + i * 2, 1, 1, DK);
-        fb.rect(x + 8, y + 2 + i * 2, 1, 1, DK);
+    for (dy, row) in ruztpi_icons::ARCHIVE.iter().enumerate() {
+        for (dx, b) in row.bytes().enumerate() {
+            if let Some(c) = ruztpi_icons::color(b) {
+                fb.put(x + dx as i32, y + dy as i32, c);
+            }
+        }
     }
-    // kepala ritsleting
-    fb.rect(x + 6, y + 11, 4, 3, YEL);
-    fb.bevel(x + 6, y + 11, 4, 3, OLIVE, OLIVE);
 }
 
 /// Ikon toolbar 16x16. Saat nonaktif: bentuk abu-abu dengan bayangan putih (gaya NT).
