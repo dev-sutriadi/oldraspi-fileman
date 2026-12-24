@@ -1,4 +1,4 @@
-# rfm — pengelola berkas ringan untuk Raspberry Pi 1
+# Ruztpi File Manager (`rfm`)
 
 Rust, X11 murni (x11rb), render CPU ke framebuffer, font DejaVu Sans dibaca saat jalan (fontdue). Tanpa GTK/GPU.
 Tampilan meniru Explorer Windows NT 4 klasik: bilah menu (File, Edit, View, Help), toolbar, kolom Address, pohon folder
