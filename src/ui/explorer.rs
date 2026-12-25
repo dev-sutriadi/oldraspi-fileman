@@ -3,6 +3,7 @@
 use super::icons::{draw_archive, draw_file, draw_folder, draw_tb_icon};
 use super::render::*;
 use crate::text::t;
+use ruztpi_field::{Edit, TextField};
 use crate::filesystem::{self as fsops, ArcEntry, Entry};
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -269,6 +270,8 @@ pub(crate) struct App {
     clip: Option<(Vec<PathBuf>, bool)>,
     back: Vec<PathBuf>,
     prompt: Option<(Prompt, String)>,
+    /// Kursor, seleksi, dan riwayat urung untuk teks di `prompt` (kotak isian bersama).
+    field: TextField,
     msg: String,
     sort: (SortKey, bool),
     expanded: HashSet<PathBuf>,
@@ -317,6 +320,7 @@ impl App {
             clip: None,
             back: vec![],
             prompt: None,
+            field: TextField::default(),
             msg: String::new(),
             sort: (SortKey::Name, true),
             expanded: HashSet::new(),
@@ -786,6 +790,7 @@ impl App {
     pub(crate) fn exec(&mut self, a: Act) {
         self.menu = None;
         self.ctx = None;
+        self.field = TextField::default();
         if !self.enabled(a) {
             return;
         }
@@ -800,6 +805,9 @@ impl App {
             Act::Rename => {
                 if let Some(e) = self.entries.get(self.cur) {
                     self.prompt = Some((Prompt::Rename(self.cwd.join(&e.name)), e.name.clone()));
+                    // Nama tanpa ekstensi terpilih, jadi mengetik tidak menghapus ekstensinya.
+                    self.field.set(e.name.clone());
+                    self.field.select_stem();
                 }
             }
             Act::Extract => {
@@ -1557,18 +1565,16 @@ impl App {
             match ks {
                 0xff0d | 0xff8d => self.finish_prompt(),
                 0xff1b => self.prompt = None,
-                0xff08 => {
+                _ => {
                     if let Some((_, t)) = self.prompt.as_mut() {
-                        t.pop();
+                        if self.field.text() != t.as_str() {
+                            self.field.set(t.clone());
+                        }
+                        if self.field.key(ks, ctrl, shift) == Edit::Changed {
+                            *t = self.field.text().to_string();
+                        }
                     }
                 }
-                0x20..=0x7e | 0xa0..=0xff | 0x100_0100..=0x110_ffff if !ctrl => {
-                    let cp = if ks >= 0x100_0000 { ks - 0x100_0000 } else { ks };
-                    if let (Some((_, t)), Some(c)) = (self.prompt.as_mut(), char::from_u32(cp)) {
-                        t.push(c);
-                    }
-                }
-                _ => {}
             }
             return;
         }
@@ -1747,6 +1753,7 @@ impl App {
         }
         if inside(x, y, (0, ADDR_Y, self.w, ADDR_H)) {
             if x >= 60 && self.prompt.is_none() {
+                self.field = TextField::default();
                 self.prompt = Some((Prompt::Goto, self.cwd.to_string_lossy().into_owned()));
             }
             return;
@@ -2033,8 +2040,7 @@ impl App {
                 ui.text(fb, x + 14, y + 44, label, DK, w - 28);
                 fb.rect(x + 12, y + 52, w - 24, 22, WHITE);
                 fb.sunken(x + 12, y + 52, w - 24, 22);
-                let used = ui.text(fb, x + 18, y + 67, value, DK, w - 40);
-                fb.rect(x + 18 + used.min(w - 40), y + 55, 1, 16, DK);
+                self.draw_field(ui, fb, value, x + 18, y + 67, w - 40, y + 55, 16);
                 if let Prompt::OpenWith(path) = kind {
                     let ck = (x + 14, y + 86, 13, 13);
                     fb.rect(ck.0, ck.1, ck.2, ck.3, WHITE);
@@ -2150,6 +2156,27 @@ impl App {
         }
     }
 
+    /// Teks kotak isian dengan seleksi (putih di atas biru) dan kursor di tempatnya.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_field(&self, ui: &mut Ui, fb: &mut Fb, value: &str, x: i32, base: i32, maxw: i32, top: i32, h: i32) {
+        // Bila teks diubah dari luar, kursor di ujung dan tanpa seleksi.
+        let (cur, (a, b)) = if self.field.text() == value {
+            (self.field.cursor(), self.field.selection())
+        } else {
+            (value.len(), (value.len(), value.len()))
+        };
+        let (pre, mid, post) = (&value[..a], &value[a..b], &value[b..]);
+        let (wa, wb) = (ui.width(pre), ui.width(mid));
+        if !mid.is_empty() {
+            fb.rect(x + wa.min(maxw), top, wb.min((maxw - wa).max(0)), h, NAVY);
+        }
+        ui.text(fb, x, base, pre, DK, maxw);
+        ui.text(fb, x + wa, base, mid, WHITE, (maxw - wa).max(0));
+        ui.text(fb, x + wa + wb, base, post, DK, (maxw - wa - wb).max(0));
+        let cx = ui.width(&value[..cur]);
+        fb.rect(x + cx.min(maxw), top, 1, h, DK);
+    }
+
     fn draw_address(&self, ui: &mut Ui, fb: &mut Fb) {
         ui.text(fb, 8, ADDR_Y + 17, &t("label.address"), DK, 52);
         let fw = fb.w - 62 - 6;
@@ -2159,9 +2186,10 @@ impl App {
             Some((Prompt::Goto, t)) => (t.clone(), true),
             _ => (self.shown_path(), false),
         };
-        let used = ui.text(fb, 66, ADDR_Y + 17, &txt, DK, fw - 12);
         if editing {
-            fb.rect(66 + used, ADDR_Y + 6, 1, 14, DK);
+            self.draw_field(ui, fb, &txt, 66, ADDR_Y + 17, fw - 12, ADDR_Y + 6, 14);
+        } else {
+            ui.text(fb, 66, ADDR_Y + 17, &txt, DK, fw - 12);
         }
     }
 
@@ -2406,6 +2434,7 @@ mod tests {
         a.key(0xff0d, false, false, false);
         assert!(d.join("baru").is_dir());
         a.exec(Act::Rename);
+        a.key(0xff57, false, false, false); // End: lepas seleksi nama
         a.key(0xff08, false, false, false);
         a.key(0x78, false, false, false);
         a.key(0xff0d, false, false, false);
@@ -2593,6 +2622,7 @@ mod tests {
         // rename lewat tombol OK
         a.select_only(0);
         a.exec(Act::Rename);
+        a.key(0xff57, false, false, false);
         a.key(0xff08, false, false, false); // hapus "t"
         a.key(0x74, false, false, false);
         a.key(0x73, false, false, false); // "s"
@@ -2719,6 +2749,53 @@ mod tests {
         settle(&mut a);
         assert!(a.msg.starts_with("Dibatalkan"), "{}", a.msg);
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn prompt_text_has_a_movable_cursor_and_keys_stay_out_of_the_list() {
+        let d = tmp("field");
+        fs::write(d.join("alpha.txt"), "1").unwrap();
+        fs::write(d.join("beta.txt"), "2").unwrap();
+        let mut a = app(&d);
+        a.cur = 1;
+        a.sel = [1].into_iter().collect();
+        a.exec(Act::Rename);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "beta.txt");
+        // Nama tanpa ekstensi terpilih: mengetik menggantinya, ekstensi tetap.
+        a.key(0x7a, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "z.txt");
+        // Home, panah kiri/kanan, dan End menggerakkan kursor; Home tidak memilih berkas pertama.
+        a.key(0xff50, false, false, false);
+        assert_eq!((a.cur, a.field.cursor()), (1, 0));
+        a.key(0x79, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "yz.txt");
+        a.key(0xff53, false, false, false);
+        a.key(0x78, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "yzx.txt");
+        a.key(0xff51, false, false, false);
+        a.key(0xff51, false, false, false);
+        a.key(0xff08, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "zx.txt");
+        a.key(0xff57, false, false, false);
+        assert_eq!(a.field.cursor(), 6);
+        a.key(0x31, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "zx.txt1");
+        // Ctrl+Backspace menghapus per kata; Delete menghapus di depan kursor.
+        a.key(0xff50, false, false, false);
+        a.key(0xffff, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "x.txt1");
+        assert_eq!(a.cur, 1);
+        a.key(0xff1b, false, false, false);
+        assert!(a.prompt.is_none());
+        // Prompt baru mulai bersih, kursor di ujung.
+        a.exec(Act::NewDir);
+        a.key(0xff50, false, false, false);
+        assert_eq!(a.field.cursor(), 0);
+        a.key(0xff1b, false, false, false);
+        a.exec(Act::Archive);
+        a.key(0x41, false, true, false); // Ctrl+A memilih semua, lalu ketik mengganti
+        a.key(0x78, false, false, false);
+        assert_eq!(a.prompt.as_ref().unwrap().1, "x");
     }
 
     #[test]

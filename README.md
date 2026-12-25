@@ -17,6 +17,11 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.9.0:
+- **Kotak isian teks bisa digerakkan** (Ganti nama, Folder/Berkas baru, Buat arsip, Ekstrak, Open With, Cari, dan bilah alamat). Sebelumnya kursor selalu di ujung dan hanya Backspace yang bekerja, sedangkan Home malah memilih berkas pertama. Kini Home/End, panah kiri/kanan (Ctrl = per kata), Delete, Ctrl+Backspace, seleksi dengan Shift, Ctrl+A/C/X/V (papan klip X), serta Ctrl+Z/Y bekerja. Kotak isian ini dipakai bersama dari pustaka `ruztpi-field` (oldraspi-common v0.10.0). Pada Ganti nama, nama tanpa ekstensi langsung terpilih, sehingga mengetik tidak menghapus ekstensi.
+
+![kotak isian: kursor di tengah teks](docs/rfm-v090-kolom-teks.png)
+
 Baru di 0.8.1:
 - **Symlink ke folder tampil sebagai folder** di panel kanan (sebelumnya tampil sebagai berkas), dengan ikon sesuai tujuan, dan Enter masuk ke folder tujuan. Semua symlink ditulis **miring** supaya mudah dibedakan; symlink rusak tampil sebagai berkas miring. Jenis, ukuran, dan tanggal mengikuti tujuan; Properties menambah baris "Link ke". Pencarian tetap tidak mengikuti symlink folder (mencegah putaran tak berujung).
 - **Berkas yang bisa dieksekusi dijalankan** dengan Enter atau klik ganda, termasuk lewat symlink: berkas biasa berizin eksekusi yang isinya program (ELF) atau skrip berawalan `#!` dijalankan di foldernya, terlepas dari rfm. Teks biasa yang kebetulan berizin eksekusi tetap dibuka di rpad, dan pilihan "Open With" yang tersimpan di `apps.conf` tetap didahulukan.
