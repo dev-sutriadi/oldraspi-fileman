@@ -20,7 +20,7 @@ pub use job::{Choice, Job, Status};
 pub use operations::remove_permanently;
 pub(crate) use operations::copy_recursive;
 pub use trash::{empty_trash, ensure_trash_dirs, purge_from_trash, restore_from_trash, trash, trash_files_dir};
-pub use util::{default_command, human, open, open_with, remember_command};
+pub use util::{default_command, human, is_executable, open, open_with, remember_command, run};
 
 #[cfg(test)]
 mod tests {
