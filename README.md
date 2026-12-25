@@ -19,6 +19,7 @@ Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
 Baru di 0.8.1:
 - **Symlink ke folder tampil sebagai folder** di panel kanan (sebelumnya tampil sebagai berkas), dengan ikon sesuai tujuan, dan Enter masuk ke folder tujuan. Semua symlink ditulis **miring** supaya mudah dibedakan; symlink rusak tampil sebagai berkas miring. Jenis, ukuran, dan tanggal mengikuti tujuan; Properties menambah baris "Link ke". Pencarian tetap tidak mengikuti symlink folder (mencegah putaran tak berujung).
+- **Berkas yang bisa dieksekusi dijalankan** dengan Enter atau klik ganda, termasuk lewat symlink: berkas biasa berizin eksekusi yang isinya program (ELF) atau skrip berawalan `#!` dijalankan di foldernya, terlepas dari rfm. Teks biasa yang kebetulan berizin eksekusi tetap dibuka di rpad, dan pilihan "Open With" yang tersimpan di `apps.conf` tetap didahulukan.
 
 ![symlink: ikon menurut tujuan, tulisan miring](docs/rfm-v081-symlink.png)
 
