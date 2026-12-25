@@ -39,6 +39,24 @@ mod tests {
     }
     impl Drop for Temp { fn drop(&mut self){let _=fs::remove_dir_all(&self.0);} }
 
+    #[test] fn symlink_to_folder_is_listed_as_a_folder_marked_as_link() {
+        let t=Temp::new();
+        fs::create_dir(t.0.join("asli")).unwrap();
+        fs::write(t.0.join("asli/isi.txt"),"abc").unwrap();
+        fs::write(t.0.join("berkas.txt"),"abc").unwrap();
+        std::os::unix::fs::symlink(t.0.join("asli"),t.0.join("pintas")).unwrap();
+        std::os::unix::fs::symlink(t.0.join("berkas.txt"),t.0.join("pintas.txt")).unwrap();
+        std::os::unix::fs::symlink(t.0.join("hilang"),t.0.join("rusak")).unwrap();
+        let es=list_dir(&t.0,false).unwrap();
+        let by=|n:&str|es.iter().find(|e|e.name==n).unwrap();
+        assert!(by("pintas").is_dir && by("pintas").link);
+        assert!(!by("asli").link && by("asli").is_dir);
+        assert!(!by("pintas.txt").is_dir && by("pintas.txt").link && by("pintas.txt").size==3);
+        assert!(!by("rusak").is_dir && by("rusak").link, "symlink rusak tetap berkas bertanda link");
+        // folder (termasuk symlink ke folder) tampil lebih dulu
+        assert_eq!(es[0].is_dir && es[1].is_dir, true);
+    }
+
     #[test] fn list_hides_dotfiles_and_sorts_directories_first() {
         let t=Temp::new(); fs::create_dir(t.0.join("folder")).unwrap();
         fs::write(t.0.join("z.txt"),b"z").unwrap(); fs::write(t.0.join(".secret"),b"x").unwrap();

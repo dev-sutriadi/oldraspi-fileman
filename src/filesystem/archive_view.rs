@@ -294,6 +294,7 @@ pub fn archive_children(all: &[ArcEntry], inner: &str) -> Vec<Entry> {
             is_dir,
             size: 0,
             mtime: 0,
+            link: false,
         });
         if !nested {
             ent.is_dir = e.is_dir;

@@ -133,6 +133,10 @@ impl Ui {
     }
     /// Teks pada garis dasar `base`, dipotong di `maxw`. Mengembalikan lebar terpakai.
     pub fn text(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32) -> i32 {
+        self.text_style(fb, x, base, s, c, maxw, false)
+    }
+    /// Seperti `text`; `italic` memiringkan huruf (geser per baris, sekitar 14 derajat) untuk menandai symlink.
+    pub fn text_style(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32, italic: bool) -> i32 {
         let mut pen = 0;
         for ch in s.chars() {
             let (m, bm) = self.glyph(ch);
@@ -143,8 +147,10 @@ impl Ui {
             let gx = x + pen + m.xmin;
             let gy = base - m.height as i32 - m.ymin;
             for row in 0..m.height {
+                // tinggi baris di atas garis dasar menentukan geseran miring
+                let shear = if italic { (m.height as i32 + m.ymin - row as i32) / 4 } else { 0 };
                 for col in 0..m.width {
-                    fb.blend(gx + col as i32, gy + row as i32, bm[row * m.width + col], c);
+                    fb.blend(gx + col as i32 + shear, gy + row as i32, bm[row * m.width + col], c);
                 }
             }
             pen += adv;

@@ -12,6 +12,8 @@ pub struct Entry {
     pub size: u64,
     /// Waktu ubah terakhir (detik sejak epoch).
     pub mtime: i64,
+    /// Symlink. `is_dir`, `size`, dan `mtime` mengikuti tujuannya (symlink rusak dianggap berkas).
+    pub link: bool,
 }
 
 pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
@@ -20,8 +22,12 @@ pub fn list_dir(dir: &Path, hidden: bool) -> io::Result<Vec<Entry>> {
         let item=item?;
         let name=item.file_name().to_string_lossy().into_owned();
         if !hidden && name.starts_with('.') { continue; }
-        let metadata=fs::symlink_metadata(item.path())?;
-        entries.push(Entry { lname: name.to_lowercase(), name, is_dir: metadata.file_type().is_dir(), size: metadata.len(), mtime: metadata.mtime() });
+        let path=item.path();
+        let lstat=fs::symlink_metadata(&path)?;
+        let link=lstat.file_type().is_symlink();
+        // symlink dilihat sebagai tujuannya; bila tujuan hilang, tetap berkas bertanda link
+        let metadata=if link { fs::metadata(&path).unwrap_or(lstat) } else { lstat };
+        entries.push(Entry { lname: name.to_lowercase(), name, is_dir: metadata.file_type().is_dir(), size: metadata.len(), mtime: metadata.mtime(), link });
     }
     entries.sort_by(|a,b| b.is_dir.cmp(&a.is_dir)
         .then_with(||a.lname.cmp(&b.lname))
