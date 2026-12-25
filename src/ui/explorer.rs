@@ -29,6 +29,7 @@ const WHITE: u32 = 0xffffff;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Act {
     Sep,
+    Find,
     NewDir,
     NewFile,
     Archive,
@@ -95,6 +96,8 @@ const EDIT_M: &[Item] = &[
     it("edit.cut", "Ctrl+X", Act::Cut),
     it("edit.copy", "Ctrl+C", Act::Copy),
     it("edit.paste", "Ctrl+V", Act::Paste),
+    SEP,
+    it("edit.find...", "Ctrl+F", Act::Find),
     SEP,
     it("edit.select_all", "Ctrl+A", Act::SelectAll),
     it("edit.invert_selection", "Ctrl+I", Act::Invert),
@@ -187,6 +190,8 @@ enum Prompt {
     NewDir,
     NewFile,
     Goto,
+    /// Kotak pencarian berkas (Ctrl+F).
+    Search,
     Archive(Vec<PathBuf>),
     /// (berkas arsip, anggota yang diekstrak; kosong = semua)
     Extract(PathBuf, Vec<String>),
@@ -204,6 +209,14 @@ struct JobUi {
     started: Instant,
     last_draw: Instant,
     all: bool,
+}
+
+/// Pencarian berkas: hasilnya mengisi daftar sebagai nama relatif terhadap folder yang dicari.
+struct SearchUi {
+    s: fsops::Search,
+    text: String,
+    last_draw: Instant,
+    cancelled: bool,
 }
 
 /// Menu klik kanan.
@@ -267,6 +280,9 @@ pub(crate) struct App {
     last_click: (u32, i32, usize),
     arc: Option<ArcView>,
     job: Option<JobUi>,
+    search: Option<SearchUi>,
+    /// Teks pencarian terakhir, jadi isi awal kotak Ctrl+F.
+    last_query: String,
     ctx: Option<Ctx>,
     /// Kotak centang "selalu pakai" di dialog Open With.
     remember: bool,
@@ -312,6 +328,8 @@ impl App {
             last_click: (0, 0, usize::MAX),
             arc: None,
             job: None,
+            search: None,
+            last_query: String::new(),
             ctx: None,
             remember: false,
         };
@@ -320,6 +338,9 @@ impl App {
     }
 
     pub(crate) fn title(&self) -> String {
+        if self.search.is_some() {
+            return format!("Ruztpi File Manager - {}", t("search.title"));
+        }
         if self.in_trash() {
             return "Ruztpi File Manager - Trash".into();
         }
@@ -328,6 +349,9 @@ impl App {
 
     /// Jalur yang ditampilkan di address bar; di dalam arsip berbentuk `/jalur/arsip.tar.gz/folder`.
     fn shown_path(&self) -> String {
+        if let Some(s) = &self.search {
+            return format!("{}: {}  ({})", t("search.title"), s.text, s.s.root().display());
+        }
         match &self.arc {
             Some(a) => format!("{}/{}", a.file.display(), a.inner.trim_end_matches('/')),
             None => self.cwd.to_string_lossy().into_owned(),
@@ -340,7 +364,7 @@ impl App {
 
     /// Folder nyata yang perlu dipantau perubahannya (tidak ada saat menjelajah arsip).
     pub(crate) fn watch_path(&self) -> Option<PathBuf> {
-        if self.arc.is_some() {
+        if self.arc.is_some() || self.search.is_some() {
             None
         } else {
             Some(self.cwd.clone())
@@ -350,6 +374,18 @@ impl App {
     /// Segarkan daftar karena isi folder berubah di luar rfm; pilihan, kursor, dan gulir dipertahankan.
     pub(crate) fn reload_keep(&mut self) {
         if self.arc.is_some() {
+            return;
+        }
+        if self.search.is_some() {
+            // hasil pencarian: buang yang sudah tidak ada (dihapus, dipindah)
+            let root = self.cwd.clone();
+            let names: Vec<String> = self.sel.iter().filter_map(|&i| self.entries.get(i)).map(|e| e.name.clone()).collect();
+            self.entries.retain(|e| std::fs::symlink_metadata(root.join(&e.name)).is_ok());
+            self.sel = names.iter().filter_map(|n| self.entries.iter().position(|e| &e.name == n)).collect();
+            let last = self.entries.len().saturating_sub(1);
+            self.cur = self.cur.min(last);
+            self.anchor = self.cur;
+            self.scroll = self.scroll.min(self.entries.len().saturating_sub(self.list_vis()));
             return;
         }
         if std::fs::read_dir(&self.cwd).is_err() {
@@ -487,6 +523,11 @@ impl App {
         }
     }
     fn load(&mut self, select: Option<&str>) {
+        if self.search.is_some() {
+            // hasil pencarian tidak dimuat dari folder; cukup buang yang sudah hilang
+            self.reload_keep();
+            return;
+        }
         if let Some(a) = &self.arc {
             let mut e = fsops::archive_children(&a.all, &a.inner);
             if !self.hidden {
@@ -537,6 +578,7 @@ impl App {
             return;
         }
         self.arc = None;
+        self.search = None;
         let old = std::mem::replace(&mut self.cwd, p);
         if old != self.cwd {
             self.back.push(old);
@@ -550,6 +592,7 @@ impl App {
     fn enter_archive(&mut self, path: PathBuf) {
         match fsops::list_archive(&path) {
             Ok(all) => {
+                self.search = None;
                 let old = std::mem::replace(&mut self.cwd, path.clone());
                 if old != self.cwd && self.arc.is_none() {
                     self.back.push(old);
@@ -703,16 +746,17 @@ impl App {
         self.entries.get(self.cur).filter(|e| !e.is_dir && fsops::is_archive_name(&e.name)).map(|e| self.cwd.join(&e.name))
     }
     fn enabled(&self, a: Act) -> bool {
-        let ro = self.arc.is_some(); // isi arsip hanya bisa dibaca
+        let ro = self.arc.is_some() || self.search.is_some(); // isi arsip dan hasil pencarian tidak diubah di tempat
         match a {
-            Act::Back => !self.back.is_empty(),
-            Act::Up => self.cwd.parent().is_some(),
+            Act::Find => self.arc.is_none(),
+            Act::Back => self.search.is_some() || !self.back.is_empty(),
+            Act::Up => self.search.is_some() || self.cwd.parent().is_some(),
             Act::NewDir | Act::NewFile => !ro,
             Act::Cut | Act::Copy | Act::Trash | Act::DeletePerm | Act::Archive | Act::Rename => !ro && self.has_sel(),
             Act::Open | Act::ClearSel => self.has_sel(),
             Act::Paste => !ro && self.clip.is_some(),
-            Act::Extract => ro || self.cur_archive().is_some(),
-            Act::OpenWith => !ro && self.sel.len() == 1 && self.entries.get(self.cur).is_some_and(|e| !e.is_dir),
+            Act::Extract => self.arc.is_some() || (self.search.is_none() && self.cur_archive().is_some()),
+            Act::OpenWith => self.arc.is_none() && self.sel.len() == 1 && self.entries.get(self.cur).is_some_and(|e| !e.is_dir),
             Act::Restore => self.in_trash() && self.has_sel(),
             Act::SelectAll | Act::Invert => !self.entries.is_empty(),
             _ => true,
@@ -747,6 +791,7 @@ impl App {
         }
         match a {
             Act::Sep => {}
+            Act::Find => self.prompt = Some((Prompt::Search, self.last_query.clone())),
             Act::NewDir => self.prompt = Some((Prompt::NewDir, String::new())),
             Act::NewFile => self.prompt = Some((Prompt::NewFile, String::new())),
             Act::Archive => self.prompt = Some((Prompt::Archive(self.targets()), "archive.tar.gz".into())),
@@ -817,6 +862,9 @@ impl App {
                 self.hidden = !self.hidden;
                 self.rebuild_tree();
                 self.load(None);
+                if let Some(text) = self.search.as_ref().map(|s| s.text.clone()) {
+                    self.start_search(&text);
+                }
             }
             Act::Refresh if self.arc.is_some() => {
                 if let Some(file) = self.arc.as_ref().map(|a| a.file.clone()) {
@@ -832,12 +880,17 @@ impl App {
                     }
                 }
             }
+            Act::Refresh if self.search.is_some() => {
+                let text = self.search.as_ref().map(|s| s.text.clone()).unwrap_or_default();
+                self.start_search(&text);
+            }
             Act::Refresh => {
                 let keep = self.entries.get(self.cur).map(|e| e.name.clone());
                 self.rebuild_tree();
                 self.load(keep.as_deref());
                 self.msg = "Direktori diperbarui".into();
             }
+            Act::Up | Act::Back if self.search.is_some() => self.exit_search(),
             Act::Up => self.up(),
             Act::Back => self.go_back(),
             Act::SortName => self.set_sort(SortKey::Name),
@@ -932,12 +985,80 @@ impl App {
 
     /// true selama ada salin/pindah yang bisa dikerjakan sekarang (event loop jangan tidur).
     pub(crate) fn busy(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.job.conflict().is_none())
+        self.job.as_ref().is_some_and(|j| j.job.conflict().is_none()) || self.search.as_ref().is_some_and(|s| !s.s.is_done())
+    }
+
+    // ---------- pencarian ----------
+    fn start_search(&mut self, text: &str) {
+        let q = match fsops::Query::parse(text, fsops::now_secs()) {
+            Ok(q) => q,
+            Err(key) => {
+                self.msg = t(key);
+                return;
+            }
+        };
+        self.last_query = text.trim().to_string();
+        self.search = Some(SearchUi { s: fsops::Search::new(self.cwd.clone(), q, self.hidden), text: text.trim().to_string(), last_draw: Instant::now(), cancelled: false });
+        self.entries.clear();
+        self.sel.clear();
+        self.cur = 0;
+        self.anchor = 0;
+        self.scroll = 0;
+        self.msg.clear();
+    }
+    /// Keluar dari hasil pencarian: kembali ke isi folder yang dicari.
+    fn exit_search(&mut self) {
+        self.search = None;
+        self.msg.clear();
+        self.load(None);
+    }
+    /// Esc: hentikan pencarian yang berjalan; bila sudah selesai, tutup hasilnya.
+    fn search_esc(&mut self) {
+        match self.search.as_mut() {
+            Some(s) if !s.s.is_done() => {
+                s.s.cancel();
+                s.cancelled = true;
+                self.finish_search();
+            }
+            Some(_) => self.exit_search(),
+            None => {}
+        }
+    }
+    /// Urutkan hasil menurut pilihan pengguna (pilihan dan kursor ikut berpindah) dan umumkan jumlahnya.
+    fn finish_search(&mut self) {
+        let Some(s) = self.search.as_ref() else { return };
+        let key = if s.cancelled { "search.cancelled" } else { "search.done" };
+        self.msg = crate::text::tf(key, &[&s.s.found().to_string(), &s.s.scanned().to_string()]);
+        let names: Vec<String> = self.sel.iter().filter_map(|&i| self.entries.get(i)).map(|e| e.name.clone()).collect();
+        let cur = self.entries.get(self.cur).map(|e| e.name.clone());
+        self.sort_entries();
+        self.sel = names.iter().filter_map(|n| self.entries.iter().position(|e| &e.name == n)).collect();
+        self.cur = cur.and_then(|n| self.entries.iter().position(|e| e.name == n)).unwrap_or(0);
+        self.anchor = self.cur;
+    }
+    fn search_tick(&mut self) -> bool {
+        let Some(s) = self.search.as_mut() else { return false };
+        if s.s.is_done() {
+            return false;
+        }
+        let before = self.entries.len();
+        let done = s.s.step(Duration::from_millis(25), &mut self.entries);
+        let grew = self.entries.len() != before;
+        if done {
+            self.finish_search();
+            return true;
+        }
+        let s = self.search.as_mut().unwrap();
+        if grew && s.last_draw.elapsed() >= Duration::from_millis(100) {
+            s.last_draw = Instant::now();
+            return true;
+        }
+        false
     }
 
     /// Kerjakan sepotong salin/pindah (maks ~25 ms). true bila tampilan perlu digambar ulang.
     pub(crate) fn tick(&mut self) -> bool {
-        let Some(j) = self.job.as_mut() else { return false };
+        let Some(j) = self.job.as_mut() else { return self.search_tick() };
         match j.job.step(Duration::from_millis(25)) {
             fsops::Status::Running => {
                 if j.started.elapsed() >= Duration::from_millis(250) && j.last_draw.elapsed() >= Duration::from_millis(100) {
@@ -1323,6 +1444,10 @@ impl App {
             self.goto_text(&text);
             return;
         }
+        if matches!(kind, Prompt::Search) {
+            self.start_search(&text);
+            return;
+        }
         let text = text.trim().to_string();
         if text.is_empty() || text.contains('/') {
             self.msg = if matches!(kind, Prompt::Archive(_)) { "Nama arsip tidak valid" } else { "Nama tidak valid" }.into();
@@ -1352,7 +1477,7 @@ impl App {
                     std::fs::rename(&p, &dest)
                 }
             }
-            Prompt::Goto | Prompt::Archive(_) | Prompt::Extract(..) | Prompt::OpenWith(_) | Prompt::Info(..) | Prompt::ConfirmDelete(_) | Prompt::EmptyTrash => unreachable!(),
+            Prompt::Goto | Prompt::Search | Prompt::Archive(_) | Prompt::Extract(..) | Prompt::OpenWith(_) | Prompt::Info(..) | Prompt::ConfirmDelete(_) | Prompt::EmptyTrash => unreachable!(),
         };
         match r {
             Ok(()) => {
@@ -1514,7 +1639,9 @@ impl App {
             (0x74 | 0x54, true, _) => self.exec(Act::Archive),
             (0x65 | 0x45, true, _) => self.exec(Act::Extract),
             (0x69 | 0x49, true, _) => self.exec(Act::Invert),
+            (0xff1b, ..) if self.search.is_some() => self.search_esc(),
             (0xff1b, ..) => self.exec(Act::ClearSel),
+            (0x66 | 0x46, true, _) => self.exec(Act::Find),
             (0x6c | 0x4c, true, _) => self.exec(Act::GoTo),
             (0x71 | 0x51, true, _) => self.quit = true,
             _ => {}
@@ -1877,6 +2004,7 @@ impl App {
             Prompt::OpenWith(_) => (t("file.open_with"), colon("dialog.open_with_prompt"), String::new(), t("button.ok"), t("button.cancel")),
             Prompt::Info(title, _) => (title.clone(), String::new(), String::new(), t("button.ok"), t("button.ok")),
             Prompt::Goto => (String::new(), String::new(), String::new(), t("button.ok"), t("button.cancel")),
+            Prompt::Search => (t("edit.find"), colon("search.label"), t("search.hint"), t("button.ok"), t("button.cancel")),
         };
         let (label, hint) = (label.as_str(), hint.as_str());
         ui.text(fb, x + 8, y + 16, &title, WHITE, w - 16);
@@ -2170,6 +2298,10 @@ impl App {
         let left = match &self.prompt {
             Some((Prompt::Goto, _)) => "Go to: ketik jalur lalu tekan Enter".to_string(),
             Some(_) => "Isi dialog lalu tekan Enter (atau Y), atau Esc".to_string(),
+            None if self.search.as_ref().is_some_and(|s| !s.s.is_done()) => {
+                let s = &self.search.as_ref().unwrap().s;
+                crate::text::tf("search.running", &[&s.found().to_string(), &s.scanned().to_string()])
+            }
             None if !self.msg.is_empty() => self.msg.clone(),
             None => {
                 if self.sel.is_empty() && self.in_trash() {
@@ -2722,5 +2854,62 @@ mod tests {
         assert!(th >= SB && th <= trh);
         let (ty2, th2, _, _) = sb_geom(1000, 20, 980, 100, 200);
         assert_eq!(ty2 + th2, ty0 + trh);
+    }
+
+    #[test]
+    fn search_lists_results_step_by_step_and_can_be_cancelled_or_left() {
+        let d = tmp("search");
+        fs::create_dir_all(d.join("sub/deep")).unwrap();
+        fs::write(d.join("a.txt"), "1").unwrap();
+        fs::write(d.join("tidak.log"), "1").unwrap();
+        fs::write(d.join("sub/b.txt"), "22").unwrap();
+        fs::write(d.join("sub/deep/c.log"), "333").unwrap();
+        let mut a = app(&d);
+        a.exec(Act::Find);
+        assert!(matches!(a.prompt, Some((Prompt::Search, _))));
+        a.prompt = Some((Prompt::Search, "*.TXT".into()));
+        a.finish_prompt();
+        assert!(a.search.is_some() && a.busy());
+        while a.busy() {
+            a.tick();
+        }
+        let names: Vec<_> = a.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["a.txt", "sub/b.txt"], "{names:?}");
+        assert!(a.msg.contains('2'), "{}", a.msg);
+        assert!(!a.enabled(Act::Rename) && !a.enabled(Act::NewDir) && !a.enabled(Act::Paste));
+        assert!(a.watch_path().is_none());
+        assert!(a.shown_path().contains("*.TXT"));
+        // memilih hasil dan melihat propertinya: lokasi adalah subfolder
+        a.select_only(1);
+        let (_, lines) = a.properties();
+        assert!(lines.iter().any(|l| l.contains("b.txt")) && lines.iter().any(|l| l.contains("sub")), "{lines:?}");
+        // Esc pada hasil selesai menutupnya dan kembali ke isi folder
+        a.key(0xff1b, false, false, false);
+        assert!(a.search.is_none());
+        let names: Vec<_> = a.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["sub", "a.txt", "tidak.log"]);
+        // saringan jenis dan ukuran; Esc saat berjalan membatalkan dan menyisakan hasil
+        a.prompt = Some((Prompt::Search, "jenis:berkas ukuran:>1".into()));
+        a.finish_prompt();
+        a.key(0xff1b, false, false, false);
+        assert!(a.search.is_some() && !a.busy() && a.msg.contains(&t("search.cancelled").split(':').next().unwrap().to_string()), "{}", a.msg);
+        a.exec(Act::Up);
+        assert!(a.search.is_none());
+        // kata kunci salah tidak memulai pencarian
+        a.prompt = Some((Prompt::Search, "ukuran:besar".into()));
+        a.finish_prompt();
+        assert!(a.search.is_none() && a.msg == t("search.bad_size"));
+        // pencarian lengkap: dua berkas lebih besar dari 1 byte
+        a.prompt = Some((Prompt::Search, "ukuran:>1 jenis:berkas".into()));
+        a.finish_prompt();
+        while a.busy() {
+            a.tick();
+        }
+        let names: Vec<_> = a.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["sub/b.txt", "sub/deep/c.log"], "{names:?}");
+        // masuk ke folder hasil menutup pencarian
+        a.entries[0].is_dir = false;
+        a.go(d.join("sub"), None);
+        assert!(a.search.is_none());
     }
 }
