@@ -95,13 +95,13 @@ mod tests {
         assert_eq!(ext_of("a.tar.gz"), "gz");
         assert_eq!(ext_of(".bashrc"), "");
         assert_eq!(ext_of("README"), "");
-        let e = Entry { name: "x.png".into(), lname: "x.png".into(), is_dir: false, size: 1, mtime: 0 };
+        let e = Entry { name: "x.png".into(), lname: "x.png".into(), is_dir: false, size: 1, mtime: 0, link: false };
         assert_eq!(type_label(&e), crate::text::tf("type.file", &["PNG"]));
-        let d = Entry { name: "d".into(), lname: "d".into(), is_dir: true, size: 0, mtime: 0 };
+        let d = Entry { name: "d".into(), lname: "d".into(), is_dir: true, size: 0, mtime: 0, link: false };
         assert_eq!(type_label(&d), crate::text::t("type.folder"));
-        let z = Entry { name: "a.zip".into(), lname: "a.zip".into(), is_dir: false, size: 1, mtime: 0 };
+        let z = Entry { name: "a.zip".into(), lname: "a.zip".into(), is_dir: false, size: 1, mtime: 0, link: false };
         assert_eq!(type_label(&z), crate::text::tf("type.archive", &["ZIP"]));
-        let t = Entry { name: "a.tar.gz".into(), lname: "a.tar.gz".into(), is_dir: false, size: 1, mtime: 0 };
+        let t = Entry { name: "a.tar.gz".into(), lname: "a.tar.gz".into(), is_dir: false, size: 1, mtime: 0, link: false };
         assert_eq!(type_label(&t), crate::text::tf("type.archive", &["GZ"]));
     }
 

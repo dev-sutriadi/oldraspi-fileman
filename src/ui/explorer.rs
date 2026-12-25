@@ -1367,13 +1367,20 @@ impl App {
             Some(e) => self.cwd.join(&e.name),
             None => self.cwd.clone(),
         };
-        let md = std::fs::symlink_metadata(&path);
+        let lmd = std::fs::symlink_metadata(&path);
+        let is_link = lmd.as_ref().is_ok_and(|m| m.file_type().is_symlink());
+        // symlink dilihat sebagai tujuannya; tujuan yang hilang tetap dilaporkan sebagai link
+        let md = if is_link { std::fs::metadata(&path).or(lmd) } else { lmd };
         let mut lines = vec![kv("Nama:", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into()))];
         match md {
             Ok(m) => {
                 let is_dir = m.is_dir();
-                let e = Entry { name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), lname: String::new(), is_dir, size: m.len(), mtime: 0 };
+                let e = Entry { name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), lname: String::new(), is_dir, size: m.len(), mtime: 0, link: is_link };
                 lines.push(kv("Jenis:", fsops::type_label(&e)));
+                if is_link {
+                    let to = std::fs::read_link(&path).map(|p| p.display().to_string()).unwrap_or_default();
+                    lines.push(kv("Link ke:", to));
+                }
                 lines.push(kv("Lokasi:", path.parent().map(|p| p.display().to_string()).unwrap_or_default()));
                 if is_dir {
                     let n = std::fs::read_dir(&path).map(|r| r.count()).unwrap_or(0);
@@ -2274,7 +2281,7 @@ impl App {
             if selected {
                 fb.rect(nx - 2, y + 1, tw + 4, ROW - 2, NAVY);
             }
-            ui.text(fb, nx, y + 13, &e.name, if selected { WHITE } else { DK }, avail);
+            ui.text_style(fb, nx, y + 13, &e.name, if selected { WHITE } else { DK }, avail, e.link);
             if i == self.cur && self.has_sel() {
                 fb.dotted(nx - 2, y + 1, tw + 4, ROW - 2, if selected { WHITE } else { DK });
             }
@@ -2911,5 +2918,23 @@ mod tests {
         a.entries[0].is_dir = false;
         a.go(d.join("sub"), None);
         assert!(a.search.is_none());
+    }
+
+    #[test]
+    fn symlink_to_folder_opens_like_a_folder_and_shows_its_target() {
+        let d = tmp("symlink");
+        fs::create_dir_all(d.join("data/dalam")).unwrap();
+        fs::write(d.join("data/dalam/x.txt"), "1").unwrap();
+        std::os::unix::fs::symlink(d.join("data"), d.join("Dokumen")).unwrap();
+        let mut a = app(&d);
+        let i = a.entries.iter().position(|e| e.name == "Dokumen").unwrap();
+        assert!(a.entries[i].is_dir && a.entries[i].link);
+        a.select_only(i);
+        let (_, lines) = a.properties();
+        assert!(lines.iter().any(|l| l.contains("Link ke") && l.contains("data")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains(&t("type.folder"))), "{lines:?}");
+        a.cur = i;
+        a.open_cur();
+        assert!(a.entries.iter().any(|e| e.name == "dalam"), "masuk ke folder tujuan");
     }
 }

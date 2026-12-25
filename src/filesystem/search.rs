@@ -190,14 +190,18 @@ impl Search {
                     }
                     let Ok(md) = item.metadata() else { continue };
                     self.scanned += 1;
-                    let is_dir = md.file_type().is_dir();
+                    let descend = md.file_type().is_dir(); // symlink tidak diikuti
+                    let link = md.file_type().is_symlink();
+                    // symlink dilihat sebagai tujuannya (jenis dan ukuran)
+                    let shown = if link { std::fs::metadata(item.path()).unwrap_or_else(|_| md.clone()) } else { md.clone() };
+                    let (is_dir, size, mtime) = (shown.file_type().is_dir(), shown.len(), shown.mtime());
                     let lname = name.to_lowercase();
                     let rel = format!("{prefix}{name}");
-                    if self.query.matches(&lname, is_dir, md.len(), md.mtime()) {
+                    if self.query.matches(&lname, is_dir, size, mtime) {
                         self.found += 1;
-                        out.push(Entry { lname: rel.to_lowercase(), name: rel.clone(), is_dir, size: md.len(), mtime: md.mtime() });
+                        out.push(Entry { lname: rel.to_lowercase(), name: rel.clone(), is_dir, size, mtime, link });
                     }
-                    if is_dir {
+                    if descend {
                         let path = item.path();
                         // folder semu Linux tidak berisi berkas sungguhan
                         if !(["/proc", "/sys", "/dev"].iter().any(|p| path == std::path::Path::new(p)) && self.root != path) {
