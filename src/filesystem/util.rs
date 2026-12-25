@@ -175,8 +175,38 @@ pub fn open_with(path: &Path, cmdline: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Berkas yang bisa dijalankan: berkas biasa (atau symlink ke berkas biasa) dengan izin eksekusi dan isi
+/// program asli (ELF) atau skrip berawalan `#!`. Teks biasa yang kebetulan berizin eksekusi tetap dibuka sebagai teks.
+pub fn is_executable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(md) = std::fs::metadata(path) else { return false }; // mengikuti symlink
+    if !md.is_file() {
+        return false;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    if unsafe { libc::access(c.as_ptr(), libc::X_OK) } != 0 {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    let n = File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    head[..n].starts_with(b"\x7fELF") || head[..n].starts_with(b"#!")
+}
+
+/// Jalankan berkas (atau symlink ke berkas) sebagai program, terlepas dari rfm, di foldernya sendiri.
+pub fn run(path: &Path) -> io::Result<()> {
+    let mut cmd = Command::new(path);
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Open files through the application associations: first the user's choice (apps.conf), then the project's
-/// defaults. Text goes to rpad, images to rpv, PDF to rpdf, audio to rplay, and the rest to the desktop default.
+/// defaults. Programs and scripts with the execute permission (also through a symlink) are run. Text goes to rpad, images to rpv, PDF to rpdf, audio to rplay, and the rest to the desktop default.
 pub fn open(path: &Path) -> io::Result<()> {
     if let Some(cmd) = user_command(path) {
         match open_with(path, &cmd) {
@@ -184,6 +214,9 @@ pub fn open(path: &Path) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {} // programnya hilang: pakai bawaan
             Err(e) => return Err(e),
         }
+    }
+    if is_executable(path) {
+        return run(path);
     }
     match handler_for(path)? {
         Handler::TextEditor => {
@@ -287,5 +320,42 @@ mod tests {
         std::fs::write(&path, b"PNG\0binary").unwrap();
         assert_eq!(handler_for(&path).unwrap(), Handler::DesktopDefault);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn executable_files_and_symlinks_to_them_are_run() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = std::env::temp_dir().join(format!("rfm-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        let mk = |name: &str, body: &str, mode: u32| {
+            let p = d.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            p
+        };
+        let tanda = d.join("tanda");
+        let skrip = mk("skrip.sh", &format!("#!/bin/sh\npwd > {}\n", tanda.display()), 0o755);
+        let teks = mk("catatan", "hanya teks\n", 0o755);
+        let tak_boleh = mk("tidak-jalan.sh", "#!/bin/sh\n", 0o644);
+        let pintas = d.join("pintas");
+        symlink(&skrip, &pintas).unwrap();
+        let ke_teks = d.join("ke-teks");
+        symlink(&teks, &ke_teks).unwrap();
+        let rusak = d.join("rusak");
+        symlink(d.join("hilang"), &rusak).unwrap();
+        assert!(is_executable(&skrip) && is_executable(&pintas), "skrip dan symlink-nya bisa dijalankan");
+        assert!(!is_executable(&teks) && !is_executable(&ke_teks), "teks berizin eksekusi tetap dibuka sebagai teks");
+        assert!(!is_executable(&tak_boleh) && !is_executable(&rusak) && !is_executable(&d.join("bin")));
+        // lewat symlink benar-benar dijalankan, di folder symlink-nya
+        open(&pintas).unwrap();
+        for _ in 0..100 {
+            if tanda.exists() && std::fs::read_to_string(&tanda).map(|t| !t.is_empty()).unwrap_or(false) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        assert_eq!(std::fs::read_to_string(&tanda).unwrap().trim(), d.canonicalize().unwrap().to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
