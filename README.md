@@ -17,6 +17,14 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.8.0:
+- **Pencarian berkas (Ctrl+F, menu Sunting > Cari)**, ditulis sendiri di Rust tanpa memanggil `find`. Menelusuri folder yang sedang dibuka beserta seluruh subfoldernya sedikit demi sedikit dari event loop (tanpa utas): hasil muncul bertahap, bilah status menampilkan jumlah ditemukan dan diperiksa, dan **Esc membatalkan** kapan saja (hasil yang sudah ada tetap dipakai; Esc sekali lagi, Backspace, atau Back menutup hasil). Symlink tidak diikuti dan berkas tersembunyi dilewati kecuali "Show Hidden Files" aktif.
+- Sintaks satu baris: kata nama (tanpa huruf besar-kecil; `*` dan `?` boleh, tanpa itu berarti "mengandung"), `jenis:berkas` atau `jenis:folder`, `ukuran:>1M` atau `ukuran:<500K` (K, M, G; hanya berkas), `hari:7` (diubah dalam 7 hari terakhir). Semua syarat harus cocok. Contoh: `*.txt jenis:berkas ukuran:>1M hari:7`. Kata kunci Inggris (`type:file|dir`, `size:`, `days:`) juga diterima.
+- Hasil tampil di daftar dengan nama relatif (`dokumen/catatan1.txt`); Enter membuka berkas atau masuk ke folder, klik kanan, Copy/Cut/Delete, Open With, dan Properties bekerja. Rename, buat baru, Paste, dan arsip dimatikan di tampilan hasil. F5 mengulang pencarian.
+- Belum ada: pencarian isi berkas (jauh lebih lambat; akan jadi pilihan terpisah).
+
+![hasil pencarian](docs/rfm-v080-pencarian.png)
+
 Baru di 0.7.0:
 - **Antarmuka berbahasa Indonesia** (bawaan): menu, kolom, tombol, dan dialog memakai daftar istilah bersama `ruztpi-text` dari `oldraspi-common` (tag v0.5.1), ditambah kata khusus rfm di `lang/id.txt`. Bahasa mengikuti locale (`LC_ALL`, `LC_MESSAGES`, `LANG`); `LANG=en_US.UTF-8 rfm` memakai bahasa Inggris (`lang/en.txt`). Bahasa baru cukup menambah berkas `lang/xx.txt`. Pesan status panjang di bilah bawah (galat, hasil operasi) masih Indonesia saja.
 - Lebar menu disesuaikan dengan kata Indonesia.
