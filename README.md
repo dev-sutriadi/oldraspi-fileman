@@ -17,6 +17,9 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.11.1:
+- Judul jendela dengan nama folder Arab (atau aksara lain) tampil benar, tidak lagi menjadi karakter rusak.
+
 Baru di 0.11.0:
 - **Ganti nama langsung di daftar** (F2, menu Berkas > Ganti nama, atau klik kanan > Rename), tanpa dialog: nama berubah menjadi kotak isian di barisnya. Nama tanpa ekstensi langsung terpilih; Enter menerapkan, Esc membatalkan, klik di luar kotak menerapkan, klik di dalam memindahkan kursor. Semua tombol kotak teks (Home/End, panah, seleksi Shift, papan klip, urung) bekerja, juga pada nama Arab (kursor dan seleksi mengikuti urutan gambar kanan-ke-kiri).
 
