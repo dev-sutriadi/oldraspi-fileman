@@ -1,4 +1,5 @@
 //! Framebuffer CPU, teks (fontdue) dan konversi ke format piksel server X (16/24/32 bpp).
+use ruztpi_bidi::{is_mark, is_needed, visual};
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
 use x11rb::connection::Connection;
@@ -129,7 +130,7 @@ impl Ui {
         self.cache.entry(ch).or_insert_with(|| f.rasterize(ch, FONT_PX))
     }
     pub fn width(&mut self, s: &str) -> i32 {
-        s.chars().map(|c| self.glyph(c).0.advance_width.round() as i32).sum()
+        visual(s).chars().filter(|&c| !is_mark(c)).map(|c| self.glyph(c).0.advance_width.round() as i32).sum()
     }
     /// Teks pada garis dasar `base`, dipotong di `maxw`. Mengembalikan lebar terpakai.
     pub fn text(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32) -> i32 {
@@ -137,14 +138,31 @@ impl Ui {
     }
     /// Seperti `text`; `italic` memiringkan huruf (geser per baris, sekitar 14 derajat) untuk menandai symlink.
     pub fn text_style(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32, italic: bool) -> i32 {
+        // A right-to-left name is cut at its end before it is put in drawing order.
+        let mut end = s.len();
+        if is_needed(s) {
+            while end > 0 && self.width(&s[..end]) > maxw {
+                end = s[..end].char_indices().next_back().map_or(0, |c| c.0);
+            }
+        }
         let mut pen = 0;
-        for ch in s.chars() {
+        // The width of the letter a mark goes over.
+        let mut under = 0;
+        for ch in visual(&s[..end]).chars() {
             let (m, bm) = self.glyph(ch);
-            let adv = m.advance_width.round() as i32;
+            // Marks are centred on their letter and take no room of their own.
+            let (left, adv) = if is_mark(ch) {
+                (-(under + m.width as i32) / 2 - m.xmin, 0)
+            } else {
+                (0, m.advance_width.round() as i32)
+            };
+            if adv > 0 {
+                under = adv;
+            }
             if pen + adv > maxw {
                 break;
             }
-            let gx = x + pen + m.xmin;
+            let gx = x + pen + left + m.xmin;
             let gy = base - m.height as i32 - m.ymin;
             for row in 0..m.height {
                 // tinggi baris di atas garis dasar menentukan geseran miring

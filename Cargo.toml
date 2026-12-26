@@ -1,10 +1,11 @@
 [package]
 name = "rfm"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "Pengelola berkas ringan untuk Raspberry Pi 1 (X11, render CPU)"
 
 [dependencies]
+ruztpi-bidi = { git = "https://github.com/dev-sutriadi/oldraspi-common", rev = "6cf33f99b893ec3abb70a786ff38b5acca5bdde8" }
 libc = "0.2"
 ruztpi-field = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.10.0" }
 ruztpi-icons = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.10.0" }
