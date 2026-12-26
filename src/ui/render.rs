@@ -1,5 +1,5 @@
 //! Framebuffer CPU, teks (fontdue) dan konversi ke format piksel server X (16/24/32 bpp).
-use ruztpi_bidi::{is_mark, is_needed, visual};
+use ruztpi_bidi::{is_mark, is_needed, layout, visual, Base};
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
 use x11rb::connection::Connection;
@@ -138,6 +138,16 @@ impl Ui {
     }
     /// Seperti `text`; `italic` memiringkan huruf (geser per baris, sekitar 14 derajat) untuk menandai symlink.
     pub fn text_style(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32, italic: bool) -> i32 {
+        self.text_cells(fb, x, base, s, c, maxw, italic, None)
+    }
+    /// Teks dengan bagian terpilih (byte `a..b` dari `s`) dalam warna `fg` di atas latar `bg`
+    /// setinggi `h` mulai dari `top`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_selected(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32, sel: Sel) -> i32 {
+        self.text_cells(fb, x, base, s, c, maxw, false, Some(sel))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn text_cells(&mut self, fb: &mut Fb, x: i32, base: i32, s: &str, c: u32, maxw: i32, italic: bool, sel: Option<Sel>) -> i32 {
         // A right-to-left name is cut at its end before it is put in drawing order.
         let mut end = s.len();
         if is_needed(s) {
@@ -145,10 +155,30 @@ impl Ui {
                 end = s[..end].char_indices().next_back().map_or(0, |c| c.0);
             }
         }
+        let cells = layout(&s[..end], Base::Ltr);
+        let chosen = |at: usize| sel.is_some_and(|k| at >= k.from && at < k.to);
+        if let Some(k) = sel {
+            let mut pen = 0;
+            for cell in &cells {
+                if is_mark(cell.ch) {
+                    continue;
+                }
+                let adv = self.glyph(cell.ch).0.advance_width.round() as i32;
+                if pen + adv > maxw {
+                    break;
+                }
+                if chosen(cell.at) {
+                    fb.rect(x + pen, k.top, adv, k.h, k.bg);
+                }
+                pen += adv;
+            }
+        }
         let mut pen = 0;
         // The width of the letter a mark goes over.
         let mut under = 0;
-        for ch in visual(&s[..end]).chars() {
+        for cell in &cells {
+            let ch = cell.ch;
+            let color = if chosen(cell.at) { sel.map_or(c, |k| k.fg) } else { c };
             let (m, bm) = self.glyph(ch);
             // Marks are centred on their letter and take no room of their own.
             let (left, adv) = if is_mark(ch) {
@@ -168,12 +198,26 @@ impl Ui {
                 // tinggi baris di atas garis dasar menentukan geseran miring
                 let shear = if italic { (m.height as i32 + m.ymin - row as i32) / 4 } else { 0 };
                 for col in 0..m.width {
-                    fb.blend(gx + col as i32 + shear, gy + row as i32, bm[row * m.width + col], c);
+                    fb.blend(gx + col as i32 + shear, gy + row as i32, bm[row * m.width + col], color);
                 }
             }
             pen += adv;
         }
         pen
+    }
+    /// Kotak setiap huruf (tanpa tanda) dalam urutan gambar, untuk kursor dan klik.
+    pub fn spans(&mut self, s: &str) -> Vec<Span> {
+        let mut pen = 0;
+        let mut out = Vec::new();
+        for cell in layout(s, Base::Ltr) {
+            if is_mark(cell.ch) {
+                continue;
+            }
+            let w = self.glyph(cell.ch).0.advance_width.round() as i32;
+            out.push(Span { at: cell.at, rtl: cell.rtl, x: pen, w });
+            pen += w;
+        }
+        out
     }
     pub fn text_right(&mut self, fb: &mut Fb, right: i32, base: i32, s: &str, c: u32, maxw: i32) {
         let w = self.width(s).min(maxw);
@@ -318,5 +362,111 @@ mod tests {
         fb.raised(-5, -5, 30, 30);
         fb.sunken(8, 8, 1, 1);
         fb.rect(5, 5, -3, 2, HI);
+    }
+}
+
+/// Bagian teks yang terpilih saat menggambar.
+#[derive(Clone, Copy)]
+pub struct Sel {
+    pub from: usize,
+    pub to: usize,
+    pub fg: u32,
+    pub bg: u32,
+    pub top: i32,
+    pub h: i32,
+}
+
+/// Satu huruf yang digambar: asalnya di teks tersimpan, arahnya, dan tempatnya (dari kiri teks).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub at: usize,
+    pub rtl: bool,
+    pub x: i32,
+    pub w: i32,
+}
+
+/// Panjang huruf (byte) yang dimulai di `at`.
+fn char_len(s: &str, at: usize) -> usize {
+    s[at..].chars().next().map_or(0, char::len_utf8)
+}
+
+/// Letak kursor (byte `cursor` dari teks) pada garis gambar, dari kiri teks.
+pub fn caret_x(spans: &[Span], cursor: usize) -> i32 {
+    if let Some(sp) = spans.iter().find(|sp| sp.at == cursor) {
+        return if sp.rtl { sp.x + sp.w } else { sp.x };
+    }
+    // Di ujung teks atau di dalam huruf gabungan: setelah huruf terakhir sebelum kursor.
+    match spans.iter().filter(|sp| sp.at < cursor).max_by_key(|sp| sp.at) {
+        Some(sp) => {
+            if sp.rtl {
+                sp.x
+            } else {
+                sp.x + sp.w
+            }
+        }
+        None => spans.iter().map(|sp| sp.x).min().unwrap_or(0),
+    }
+}
+
+/// Posisi kursor (byte) untuk klik di `px` dari kiri teks.
+pub fn cursor_at(spans: &[Span], s: &str, px: i32) -> usize {
+    let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return 0 };
+    let after = |sp: &Span| sp.at + char_len(s, sp.at);
+    let before = |sp: &Span| sp.at;
+    if px < first.x {
+        return if first.rtl { after(first) } else { before(first) };
+    }
+    for sp in spans {
+        if px >= sp.x && px < sp.x + sp.w {
+            let left_half = px - sp.x < sp.w / 2;
+            return if left_half != sp.rtl { before(sp) } else { after(sp) };
+        }
+    }
+    if last.rtl {
+        before(last)
+    } else {
+        after(last)
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    fn spans(s: &str) -> Vec<Span> {
+        // Setiap huruf selebar 10, seperti Ui::spans tanpa font.
+        let mut pen = 0;
+        layout(s, Base::Ltr)
+            .into_iter()
+            .filter(|c| !is_mark(c.ch))
+            .map(|c| {
+                let sp = Span { at: c.at, rtl: c.rtl, x: pen, w: 10 };
+                pen += 10;
+                sp
+            })
+            .collect()
+    }
+
+    #[test]
+    fn caret_and_click_in_left_to_right_text() {
+        let sp = spans("abc");
+        assert_eq!((caret_x(&sp, 0), caret_x(&sp, 1), caret_x(&sp, 3)), (0, 10, 30));
+        assert_eq!(cursor_at(&sp, "abc", 4), 0);
+        assert_eq!(cursor_at(&sp, "abc", 6), 1);
+        assert_eq!(cursor_at(&sp, "abc", 99), 3);
+        assert_eq!(cursor_at(&sp, "abc", -5), 0);
+    }
+
+    #[test]
+    fn caret_and_click_in_right_to_left_text() {
+        // "باب": tiga huruf, urutan tersimpan b-a-b, digambar dari kanan ke kiri.
+        let s = "باب";
+        let sp = spans(s);
+        // Awal teks ada di tepi kanan, akhir teks di tepi kiri.
+        assert_eq!(caret_x(&sp, 0), 30);
+        assert_eq!(caret_x(&sp, s.len()), 0);
+        // Klik di tepi kiri: kursor di akhir; di tepi kanan: di awal.
+        assert_eq!(cursor_at(&sp, s, 1), s.len());
+        assert_eq!(cursor_at(&sp, s, 29), 0);
     }
 }

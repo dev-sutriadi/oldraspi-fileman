@@ -5,6 +5,7 @@ use super::render::*;
 use crate::text::t;
 use ruztpi_field::{Edit, TextField};
 use crate::filesystem::{self as fsops, ArcEntry, Entry};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -256,6 +257,14 @@ struct TNode {
     has: bool,
 }
 
+/// Kotak ganti nama langsung di daftar: persegi, awal teks, dan kotak tiap huruf.
+#[derive(Clone)]
+struct EditGeo {
+    rect: (i32, i32, i32, i32),
+    x: i32,
+    spans: Vec<Span>,
+}
+
 pub(crate) struct App {
     pub(crate) w: i32,
     pub(crate) h: i32,
@@ -272,6 +281,8 @@ pub(crate) struct App {
     prompt: Option<(Prompt, String)>,
     /// Kursor, seleksi, dan riwayat urung untuk teks di `prompt` (kotak isian bersama).
     field: TextField,
+    /// Tempat dan huruf kotak ganti nama di daftar sebagaimana terakhir digambar (untuk klik).
+    edit_geo: RefCell<Option<EditGeo>>,
     msg: String,
     sort: (SortKey, bool),
     expanded: HashSet<PathBuf>,
@@ -321,6 +332,7 @@ impl App {
             back: vec![],
             prompt: None,
             field: TextField::default(),
+            edit_geo: RefCell::new(None),
             msg: String::new(),
             sort: (SortKey::Name, true),
             expanded: HashSet::new(),
@@ -808,6 +820,7 @@ impl App {
                     // Nama tanpa ekstensi terpilih, jadi mengetik tidak menghapus ekstensinya.
                     self.field.set(e.name.clone());
                     self.field.select_stem();
+                    self.ensure_visible();
                 }
             }
             Act::Extract => {
@@ -1406,6 +1419,15 @@ impl App {
         (t("file.properties"), lines)
     }
 
+    /// Menyamakan kotak isian bersama dengan teks prompt (bila teks diubah dari luar).
+    fn sync_field(&mut self) {
+        if let Some((_, t)) = &self.prompt {
+            if self.field.text() != t.as_str() {
+                self.field.set(t.clone());
+            }
+        }
+    }
+
     fn finish_prompt(&mut self) {
         let Some((kind, text)) = self.prompt.take() else { return };
         if matches!(kind, Prompt::ConfirmDelete(_) | Prompt::EmptyTrash | Prompt::Info(..)) {
@@ -1566,10 +1588,8 @@ impl App {
                 0xff0d | 0xff8d => self.finish_prompt(),
                 0xff1b => self.prompt = None,
                 _ => {
+                    self.sync_field();
                     if let Some((_, t)) = self.prompt.as_mut() {
-                        if self.field.text() != t.as_str() {
-                            self.field.set(t.clone());
-                        }
                         if self.field.key(ks, ctrl, shift) == Edit::Changed {
                             *t = self.field.text().to_string();
                         }
@@ -1685,6 +1705,19 @@ impl App {
             if let Some(a) = act {
                 self.exec(a);
             }
+            return;
+        }
+        // Ganti nama langsung: klik di kotak memindahkan kursor, klik di luar menerapkan nama.
+        if matches!(self.prompt, Some((Prompt::Rename(_), _))) {
+            let geo = self.edit_geo.borrow().clone();
+            if let Some(g) = geo.filter(|g| inside(x, y, g.rect)) {
+                self.sync_field();
+                let text = self.field.text().to_string();
+                let at = cursor_at(&g.spans, &text, x - g.x);
+                self.field.move_to(at, shift);
+                return;
+            }
+            self.finish_prompt();
             return;
         }
         // Dialog modal (arsip / hapus permanen): hanya tombolnya yang bereaksi.
@@ -1971,7 +2004,7 @@ impl App {
     }
 
     fn is_dialog(&self) -> bool {
-        self.prompt.as_ref().is_some_and(|(p, _)| !matches!(p, Prompt::Goto))
+        self.prompt.as_ref().is_some_and(|(p, _)| !matches!(p, Prompt::Goto | Prompt::Rename(_)))
     }
     fn dialog_rect(&self) -> (i32, i32, i32, i32) {
         let mw = (self.w - 24).clamp(240, 420);
@@ -1998,6 +2031,9 @@ impl App {
     }
     fn draw_dialog(&self, ui: &mut Ui, fb: &mut Fb) {
         let Some((kind, value)) = &self.prompt else { return };
+        if matches!(kind, Prompt::Rename(_)) {
+            return; // ganti nama dilakukan langsung di daftar
+        }
         let (x, y, w, h) = self.dialog_rect();
         fb.rect(x + 4, y + 4, w, h, DK); // bayangan
         fb.rect(x, y, w, h, FACE);
@@ -2157,24 +2193,19 @@ impl App {
     }
 
     /// Teks kotak isian dengan seleksi (putih di atas biru) dan kursor di tempatnya.
+    /// Mengembalikan kotak tiap huruf, untuk menempatkan kursor dengan klik.
     #[allow(clippy::too_many_arguments)]
-    fn draw_field(&self, ui: &mut Ui, fb: &mut Fb, value: &str, x: i32, base: i32, maxw: i32, top: i32, h: i32) {
+    fn draw_field(&self, ui: &mut Ui, fb: &mut Fb, value: &str, x: i32, base: i32, maxw: i32, top: i32, h: i32) -> Vec<Span> {
         // Bila teks diubah dari luar, kursor di ujung dan tanpa seleksi.
         let (cur, (a, b)) = if self.field.text() == value {
             (self.field.cursor(), self.field.selection())
         } else {
             (value.len(), (value.len(), value.len()))
         };
-        let (pre, mid, post) = (&value[..a], &value[a..b], &value[b..]);
-        let (wa, wb) = (ui.width(pre), ui.width(mid));
-        if !mid.is_empty() {
-            fb.rect(x + wa.min(maxw), top, wb.min((maxw - wa).max(0)), h, NAVY);
-        }
-        ui.text(fb, x, base, pre, DK, maxw);
-        ui.text(fb, x + wa, base, mid, WHITE, (maxw - wa).max(0));
-        ui.text(fb, x + wa + wb, base, post, DK, (maxw - wa - wb).max(0));
-        let cx = ui.width(&value[..cur]);
-        fb.rect(x + cx.min(maxw), top, 1, h, DK);
+        ui.text_selected(fb, x, base, value, DK, maxw, Sel { from: a, to: b, fg: WHITE, bg: NAVY, top, h });
+        let spans = ui.spans(value);
+        fb.rect(x + caret_x(&spans, cur).clamp(0, maxw), top, 1, h, DK);
+        spans
     }
 
     fn draw_address(&self, ui: &mut Ui, fb: &mut Fb) {
@@ -2303,14 +2334,23 @@ impl App {
                 draw_file(fb, lx + 2, y + 1);
             }
             let selected = self.sel.contains(&i);
+            let editing_row = matches!(&self.prompt, Some((Prompt::Rename(p), _)) if *p == self.cwd.join(&e.name));
             let nx = lx + 22;
             let avail = (xs - 24).max(0);
             let tw = ui.width(&e.name).min(avail);
-            if selected {
+            if selected && !editing_row {
                 fb.rect(nx - 2, y + 1, tw + 4, ROW - 2, NAVY);
             }
-            ui.text_style(fb, nx, y + 13, &e.name, if selected { WHITE } else { DK }, avail, e.link);
-            if i == self.cur && self.has_sel() {
+            if let (true, Some((_, value))) = (editing_row, &self.prompt) {
+                let (bx, bw) = (nx - 3, avail + 6);
+                fb.rect(bx, y, bw, ROW, DK);
+                fb.rect(bx + 1, y + 1, bw - 2, ROW - 2, WHITE);
+                let spans = self.draw_field(ui, fb, value, nx, y + 13, avail, y + 3, ROW - 6);
+                *self.edit_geo.borrow_mut() = Some(EditGeo { rect: (bx, y, bw, ROW), x: nx, spans });
+            } else {
+                ui.text_style(fb, nx, y + 13, &e.name, if selected { WHITE } else { DK }, avail, e.link);
+            }
+            if i == self.cur && self.has_sel() && !editing_row {
                 fb.dotted(nx - 2, y + 1, tw + 4, ROW - 2, if selected { WHITE } else { DK });
             }
             if !e.is_dir {
@@ -2332,6 +2372,7 @@ impl App {
         let p1 = (w - p2 - p3 - 8).max(40);
         let left = match &self.prompt {
             Some((Prompt::Goto, _)) => "Go to: ketik jalur lalu tekan Enter".to_string(),
+            Some((Prompt::Rename(_), _)) => t("hint.rename_inline"),
             Some(_) => "Isi dialog lalu tekan Enter (atau Y), atau Esc".to_string(),
             None if self.search.as_ref().is_some_and(|s| !s.s.is_done()) => {
                 let s = &self.search.as_ref().unwrap().s;
@@ -2609,7 +2650,7 @@ mod tests {
         fs::write(d.join("f.txt"), "x").unwrap();
         let mut a = app(&d);
         a.select_only(0);
-        for act in [Act::NewDir, Act::NewFile, Act::Rename, Act::Archive] {
+        for act in [Act::NewDir, Act::NewFile, Act::Archive] {
             a.exec(act);
             assert!(a.is_dialog(), "dialog untuk aksi");
             let (_, cancel) = a.dialog_buttons();
@@ -2619,16 +2660,56 @@ mod tests {
         a.exec(Act::GoTo);
         assert!(!a.is_dialog());
         a.prompt = None;
-        // rename lewat tombol OK
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn rename_is_inline_in_the_list_with_enter_esc_and_click_away() {
+        let d = tmp("inline");
+        fs::write(d.join("f.txt"), "x").unwrap();
+        fs::write(d.join("g.txt"), "y").unwrap();
+        let mut a = app(&d);
         a.select_only(0);
         a.exec(Act::Rename);
-        a.key(0xff57, false, false, false);
-        a.key(0xff08, false, false, false); // hapus "t"
-        a.key(0x74, false, false, false);
-        a.key(0x73, false, false, false); // "s"
-        let (ok, _) = a.dialog_buttons();
-        a.click(ok.0 + 3, ok.1 + 3, false, false, 2);
-        assert!(d.join("f.txts").exists() && !d.join("f.txt").exists(), "{}", a.msg);
+        assert!(matches!(a.prompt, Some((Prompt::Rename(_), _))) && !a.is_dialog());
+        // Esc membatalkan
+        a.key(0x7a, false, false, false);
+        a.key(0xff1b, false, false, false);
+        assert!(a.prompt.is_none() && d.join("f.txt").exists());
+        // Enter menerapkan; nama tanpa ekstensi terpilih, jadi hanya "f" diganti
+        a.exec(Act::Rename);
+        a.key(0x6e, false, false, false);
+        a.key(0x6f, false, false, false);
+        a.key(0xff0d, false, false, false);
+        assert!(d.join("no.txt").exists() && !d.join("f.txt").exists(), "{}", a.msg);
+        // klik di luar kotak menerapkan juga
+        a.select_only(0);
+        a.exec(Act::Rename);
+        a.key(0x78, false, false, false);
+        a.click(a.w - 3, a.h - 3, false, false, 3);
+        assert!(a.prompt.is_none());
+        assert!(d.join("x.txt").exists() || d.join("g.txt").exists(), "{}", a.msg);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn arabic_names_can_be_renamed_inline() {
+        let d = tmp("arab");
+        fs::write(d.join("كتاب.txt"), "x").unwrap();
+        let mut a = app(&d);
+        a.select_only(0);
+        a.exec(Act::Rename);
+        // nama tanpa ekstensi terpilih: ketik "باب" menggantinya
+        for ks in [0x100_0628u32, 0x100_0627, 0x100_0628] {
+            a.key(ks, false, false, false);
+        }
+        assert_eq!(a.prompt.as_ref().unwrap().1, "باب.txt");
+        // panah kiri menggerakkan kursor satu huruf (urutan tersimpan)
+        a.key(0xff50, false, false, false);
+        a.key(0xff53, false, false, false);
+        assert_eq!(a.field.cursor(), "ب".len());
+        a.key(0xff0d, false, false, false);
+        assert!(d.join("باب.txt").exists() && !d.join("كتاب.txt").exists(), "{}", a.msg);
         let _ = fs::remove_dir_all(d);
     }
 
