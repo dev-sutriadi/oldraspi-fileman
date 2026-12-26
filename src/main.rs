@@ -54,6 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wm_delete = conn.intern_atom(false, b"WM_DELETE_WINDOW")?.reply()?.atom;
     conn.change_property32(PropMode::REPLACE, win, wm_protocols, AtomEnum::ATOM, &[wm_delete])?;
     let net_wm_icon = conn.intern_atom(false, b"_NET_WM_ICON")?.reply()?.atom;
+    let net_wm_name = conn.intern_atom(false, b"_NET_WM_NAME")?.reply()?.atom;
+    let utf8_string = conn.intern_atom(false, b"UTF8_STRING")?.reply()?.atom;
     conn.change_property32(PropMode::REPLACE, win, net_wm_icon, AtomEnum::CARDINAL, &ruztpi::net_wm_icon())?;
     conn.map_window(win)?;
     // Beberapa window manager ringan tidak langsung memberi fokus saat jendela muncul.
@@ -153,6 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let t = app.title();
         if t != title {
             conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, t.as_bytes())?;
+            // The title again as UTF-8, for names outside Latin-1.
+            conn.change_property8(PropMode::REPLACE, win, net_wm_name, utf8_string, t.as_bytes())?;
             title = t;
         }
         if dirty {
