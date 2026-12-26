@@ -96,7 +96,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "rfm"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "fontdue",
  "libc",
@@ -123,28 +123,29 @@ dependencies = [
 [[package]]
 name = "ruztpi-bidi"
 version = "0.11.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?rev=6cf33f99b893ec3abb70a786ff38b5acca5bdde8#6cf33f99b893ec3abb70a786ff38b5acca5bdde8"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?rev=d0d90a7954cc5b1a009fb2c1098beb162682154d#d0d90a7954cc5b1a009fb2c1098beb162682154d"
 dependencies = [
  "unicode-bidi",
 ]
 
 [[package]]
 name = "ruztpi-field"
-version = "0.10.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.10.0#a1b253cc6de2e8119186f8b1b9c23841e2370912"
+version = "0.11.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?rev=d0d90a7954cc5b1a009fb2c1098beb162682154d#d0d90a7954cc5b1a009fb2c1098beb162682154d"
 dependencies = [
+ "ruztpi-bidi",
  "x11rb",
 ]
 
 [[package]]
 name = "ruztpi-icons"
 version = "0.8.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.10.0#a1b253cc6de2e8119186f8b1b9c23841e2370912"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?rev=d0d90a7954cc5b1a009fb2c1098beb162682154d#d0d90a7954cc5b1a009fb2c1098beb162682154d"
 
 [[package]]
 name = "ruztpi-text"
 version = "0.8.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.10.0#a1b253cc6de2e8119186f8b1b9c23841e2370912"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?rev=d0d90a7954cc5b1a009fb2c1098beb162682154d#d0d90a7954cc5b1a009fb2c1098beb162682154d"
 
 [[package]]
 name = "ttf-parser"
