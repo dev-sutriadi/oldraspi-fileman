@@ -63,6 +63,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     conn.set_input_focus(InputFocus::PARENT, win, 0u32)?;
     conn.flush()?;
 
+    // Tanpa ini server tidak menyertakan nomor tata letak keyboard pada tombol.
+    let _ = x11rb::protocol::xkb::ConnectionExt::xkb_use_extension(&conn, 1, 0)?.reply();
     let (kmin, kmax) = (conn.setup().min_keycode, conn.setup().max_keycode);
     let km = conn.get_keyboard_mapping(kmin, kmax - kmin + 1)?.reply()?;
     let per = km.keysyms_per_keycode as usize;
@@ -72,6 +74,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Konvensi X11: bila kolom Shift kosong (NoSymbol), pakai kolom biasa (mis. Shift+Delete).
         match if shift && per > 1 { at(1) } else { 0 } {
             0 => at(0),
+            sym => sym,
+        }
+    };
+
+    // Tata letak kedua (mis. Arab) ada di kolom 2 dan 3; dipakai hanya saat mengetik teks.
+    let second = |code: u8, shift: bool| -> u32 {
+        let base = (code.saturating_sub(kmin)) as usize * per;
+        let at = |col: usize| if col < per { km.keysyms.get(base + col).copied().unwrap_or(0) } else { 0 };
+        match if shift { at(3) } else { 0 } {
+            0 => at(2),
             sym => sym,
         }
     };
@@ -125,7 +137,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Event::KeyPress(k) => {
                     let st = u16::from(k.state);
                     let (shift, ctrl, alt) = (st & 1 != 0, st & 4 != 0, st & 8 != 0);
-                    app.key(keysym(k.detail, shift), shift, ctrl, alt);
+                    let typed = (!ctrl && !alt && ruztpi_bidi::keys::group(st) > 0 && app.wants_text())
+                        .then(|| second(k.detail, shift))
+                        .filter(|&s| s != 0);
+                    app.key(typed.unwrap_or_else(|| keysym(k.detail, shift)), shift, ctrl, alt);
                     dirty = true;
                 }
                 _ => {}

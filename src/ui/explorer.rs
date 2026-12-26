@@ -1526,6 +1526,10 @@ impl App {
         }
     }
 
+    /// Sebuah kotak isian sedang menerima ketikan.
+    pub(crate) fn wants_text(&self) -> bool {
+        self.prompt.is_some() && !self.is_confirm()
+    }
     fn is_confirm(&self) -> bool {
         matches!(self.prompt, Some((Prompt::ConfirmDelete(_) | Prompt::EmptyTrash, _)))
     }
