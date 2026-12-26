@@ -17,6 +17,11 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.11.0:
+- **Ganti nama langsung di daftar** (F2, menu Berkas > Ganti nama, atau klik kanan > Rename), tanpa dialog: nama berubah menjadi kotak isian di barisnya. Nama tanpa ekstensi langsung terpilih; Enter menerapkan, Esc membatalkan, klik di luar kotak menerapkan, klik di dalam memindahkan kursor. Semua tombol kotak teks (Home/End, panah, seleksi Shift, papan klip, urung) bekerja, juga pada nama Arab (kursor dan seleksi mengikuti urutan gambar kanan-ke-kiri).
+
+![ganti nama langsung di daftar](docs/rfm-v0110-ganti-nama-langsung.png)
+
 Baru di 0.9.0:
 - **Kotak isian teks bisa digerakkan** (Ganti nama, Folder/Berkas baru, Buat arsip, Ekstrak, Open With, Cari, dan bilah alamat). Sebelumnya kursor selalu di ujung dan hanya Backspace yang bekerja, sedangkan Home malah memilih berkas pertama. Kini Home/End, panah kiri/kanan (Ctrl = per kata), Delete, Ctrl+Backspace, seleksi dengan Shift, Ctrl+A/C/X/V (papan klip X), serta Ctrl+Z/Y bekerja. Kotak isian ini dipakai bersama dari pustaka `ruztpi-field` (oldraspi-common v0.10.0). Pada Ganti nama, nama tanpa ekstensi langsung terpilih, sehingga mengetik tidak menghapus ekstensi.
 

@@ -12,6 +12,7 @@ help.about_rfm = About rfm
 dialog.open_with_prompt = Open with program
 dialog.always_use_none = Always use (files without an extension cannot)
 hint.press_enter = Press Enter to create
+hint.rename_inline = Type the new name, Enter applies it, Esc cancels
 hint.no_overwrite = An existing name is not overwritten
 hint.archive_ext = Suffix .tar .tgz .tar.bz2 .tar.xz .zip
 hint.extract_rel = Relative to the archive folder, or an absolute path

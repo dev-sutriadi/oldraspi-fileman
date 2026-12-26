@@ -10,6 +10,7 @@ dialog.always_use = Selalu pakai untuk berkas .{0}
 archive.extract_all = Ekstrak semua
 help.about_rfm = Tentang rfm
 dialog.open_with_prompt = Buka dengan program
+hint.rename_inline = Ketik nama baru, Enter menerapkan, Esc membatalkan
 dialog.always_use_none = Selalu pakai (berkas tanpa ekstensi tidak bisa)
 hint.press_enter = Tekan Enter untuk membuat
 hint.no_overwrite = Nama yang sudah ada tidak ditimpa
