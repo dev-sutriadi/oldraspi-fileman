@@ -78,6 +78,13 @@ Baru di 0.4.0:
 
 Tes: `cargo test` (tes gambar dilewati bila font DejaVu Sans tidak terpasang).
 
+## Membuka sebagai root
+
+Klik kanan berkas atau folder, lalu **Buka sebagai root** (**Jalankan sebagai root** untuk berkas yang bisa
+dieksekusi). Di area kosong, pilihan yang sama membuka folder saat ini. Kata sandi ditanyakan oleh
+`rdesk --as-root` (Ruztpi Desktop 0.12.0 atau lebih baru); tanpa `rdesk`, pilihan ini tidak muncul. Jendela
+rfm yang berjalan sebagai root ditandai **(root)** di judulnya.
+
 ## Pembukaan berkas
 
 RFM dapat membuat arsip TAR dan TAR.GZ tanpa pustaka Rust tambahan: pilih satu atau beberapa berkas/folder, tekan Ctrl+T, lalu masukkan nama dengan akhiran `.tar` atau `.tar.gz`. RFM memanggil perintah sistem `tar` (BusyBox atau GNU tar); arsip dibuat di direktori aktif dan tidak menimpa berkas yang sudah ada.
