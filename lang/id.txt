@@ -39,3 +39,5 @@ search.running = Mencari... {0} ditemukan, {1} diperiksa
 search.done = Selesai: {0} ditemukan ({1} diperiksa)
 search.cancelled = Dibatalkan: {0} ditemukan ({1} diperiksa)
 search.title = Hasil pencarian
+root.open = Buka sebagai root
+root.run = Jalankan sebagai root

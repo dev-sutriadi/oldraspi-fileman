@@ -39,3 +39,5 @@ search.running = Searching... {0} found, {1} checked
 search.done = Done: {0} found ({1} checked)
 search.cancelled = Cancelled: {0} found ({1} checked)
 search.title = Search results
+root.open = Open as root
+root.run = Run as root

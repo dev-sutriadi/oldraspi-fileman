@@ -37,6 +37,8 @@ pub(crate) enum Act {
     Archive,
     Extract,
     OpenWith,
+    /// Buka atau jalankan lewat `rdesk --as-root`, yang menanyakan kata sandi.
+    AsRoot,
     Properties,
     OpenTrash,
     Restore,
@@ -300,6 +302,8 @@ pub(crate) struct App {
     ctx: Option<Ctx>,
     /// Kotak centang "selalu pakai" di dialog Open With.
     remember: bool,
+    /// Bisa menawarkan "sebagai root": kita bukan root dan rdesk terpasang.
+    can_root: bool,
 }
 
 fn inside(x: i32, y: i32, r: (i32, i32, i32, i32)) -> bool {
@@ -348,6 +352,8 @@ impl App {
             last_query: String::new(),
             ctx: None,
             remember: false,
+            can_root: unsafe { libc::geteuid() } != 0
+                && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("rdesk").is_file())),
         };
         a.arrive();
         a
@@ -360,7 +366,9 @@ impl App {
         if self.in_trash() {
             return "Ruztpi File Manager - Trash".into();
         }
-        format!("Ruztpi File Manager - {}", self.shown_path())
+        // SAFETY: geteuid tidak punya prasyarat.
+        let mark = if unsafe { libc::geteuid() } == 0 { " (root)" } else { "" };
+        format!("Ruztpi File Manager{mark} - {}", self.shown_path())
     }
 
     /// Jalur yang ditampilkan di address bar; di dalam arsip berbentuk `/jalur/arsip.tar.gz/folder`.
@@ -686,6 +694,33 @@ impl App {
             self.msg = format!("Gagal membuka: {err}");
         }
     }
+    /// Program dan argumennya untuk `rdesk --as-root`, serta label menunya.
+    fn root_target(&self) -> (&'static str, Vec<std::ffi::OsString>) {
+        let own = || std::env::current_exe().map_or_else(|_| "rfm".into(), |p| p.into_os_string());
+        let Some(e) = self.entries.get(self.cur).filter(|_| self.has_sel()) else {
+            return ("root.open", vec![own(), self.cwd.clone().into()]);
+        };
+        // Hasil pencarian menyimpan jalur relatif di namanya, jadi penggabungan ini tetap benar.
+        let p = self.cwd.join(&e.name);
+        if e.is_dir {
+            ("root.open", vec![own(), p.into()])
+        } else if fsops::is_executable(&p) {
+            ("root.run", vec![p.into()])
+        } else {
+            ("root.open", vec!["xdg-open".into(), p.into()])
+        }
+    }
+
+    fn open_as_root(&mut self) {
+        let (_, argv) = self.root_target();
+        let child = std::process::Command::new("rdesk").arg("--as-root").args(argv).stdin(std::process::Stdio::null()).spawn();
+        match child {
+            // Dipanen di utas sendiri supaya tidak tertinggal sebagai zombie.
+            Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
+            Err(err) => self.msg = format!("Gagal membuka: {err}"),
+        }
+    }
+
     fn goto_text(&mut self, text: &str) {
         let t = text.trim();
         let p = if let Some(rest) = t.strip_prefix('~') {
@@ -774,6 +809,8 @@ impl App {
             Act::Extract => self.arc.is_some() || (self.search.is_none() && self.cur_archive().is_some()),
             Act::OpenWith => self.arc.is_none() && self.sel.len() == 1 && self.entries.get(self.cur).is_some_and(|e| !e.is_dir),
             Act::Restore => self.in_trash() && self.has_sel(),
+            // Tanpa pilihan: folder yang sedang dibuka.
+            Act::AsRoot => self.can_root && self.arc.is_none() && !self.in_trash() && self.sel.len() <= 1,
             Act::SelectAll | Act::Invert => !self.entries.is_empty(),
             _ => true,
         }
@@ -814,6 +851,7 @@ impl App {
             Act::Archive => self.prompt = Some((Prompt::Archive(self.targets()), "archive.tar.gz".into())),
             Act::GoTo => self.prompt = Some((Prompt::Goto, self.cwd.to_string_lossy().into_owned())),
             Act::Open => self.open_cur(),
+            Act::AsRoot => self.open_as_root(),
             Act::Rename => {
                 if let Some(e) = self.entries.get(self.cur) {
                     self.prompt = Some((Prompt::Rename(self.cwd.join(&e.name)), e.name.clone()));
@@ -1253,6 +1291,9 @@ impl App {
         if self.enabled(Act::Extract) {
             v.push(it("archive.extract...", "Ctrl+E", Act::Extract));
         }
+        if self.enabled(Act::AsRoot) {
+            v.push(it(self.root_target().0, "", Act::AsRoot));
+        }
         v.push(SEP);
         if self.arc.is_some() {
             v.push(it("file.properties", "Alt+Enter", Act::Properties));
@@ -1283,7 +1324,7 @@ impl App {
         } else if self.in_trash() {
             vec![it("trash.empty...", "", Act::EmptyTrash), SEP, it("view.refresh", "F5", Act::Refresh)]
         } else {
-            vec![
+            let mut v = vec![
                 it("file.new_folder", "Ctrl+N", Act::NewDir),
                 it("file.new_file", "Ctrl+Shift+N", Act::NewFile),
                 SEP,
@@ -1292,7 +1333,11 @@ impl App {
                 it("view.refresh", "F5", Act::Refresh),
                 SEP,
                 it("file.properties", "Alt+Enter", Act::Properties),
-            ]
+            ];
+            if self.enabled(Act::AsRoot) {
+                v.extend([SEP, it("root.open", "", Act::AsRoot)]);
+            }
+            v
         }
     }
 
@@ -2930,6 +2975,32 @@ mod tests {
         a.exec(Act::NewDir);
         a.right_click(lx, ry + 2);
         assert!(a.ctx.is_none());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn as_root_is_offered_for_files_folders_and_the_open_folder() {
+        let d = tmp("root");
+        fs::write(d.join("a.txt"), "1").unwrap();
+        fs::write(d.join("b.sh"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(d.join("b.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let mut a = app(&d);
+        a.can_root = true;
+        let at = |a: &mut App, name: &str| {
+            let i = a.entries.iter().position(|e| e.name == name).unwrap();
+            a.select_only(i);
+            assert!(a.entry_menu().iter().any(|i| i.act == Act::AsRoot));
+            a.root_target()
+        };
+        let (label, argv) = at(&mut a, "a.txt");
+        assert_eq!((label, argv), ("root.open", vec!["xdg-open".into(), d.join("a.txt").into_os_string()]));
+        let (label, argv) = at(&mut a, "b.sh");
+        assert_eq!((label, argv), ("root.run", vec![d.join("b.sh").into_os_string()]));
+        a.sel.clear();
+        assert!(a.blank_menu().iter().any(|i| i.act == Act::AsRoot));
+        assert_eq!(a.root_target().1[1], d.as_os_str());
+        a.can_root = false;
+        assert!(!a.blank_menu().iter().any(|i| i.act == Act::AsRoot));
         let _ = fs::remove_dir_all(d);
     }
 
