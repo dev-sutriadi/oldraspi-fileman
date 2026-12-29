@@ -1,4 +1,4 @@
-//! Lightweight TAR creation using the system tar implementation (BusyBox or GNU tar).
+//! Pembuatan arsip dengan perintah sistem: tar (BusyBox atau GNU), zip, zstd, dan 7z.
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,6 +10,8 @@ enum Fmt {
     Bz2,
     Xz,
     Zip,
+    Zst,
+    SevenZ,
 }
 
 fn format_of(name: &str) -> (Fmt, &'static str) {
@@ -21,6 +23,10 @@ fn format_of(name: &str) -> (Fmt, &'static str) {
         (Fmt::Bz2, "")
     } else if has(".tar.xz") || has(".txz") {
         (Fmt::Xz, "")
+    } else if has(".tar.zst") || has(".tzst") {
+        (Fmt::Zst, "")
+    } else if has(".7z") {
+        (Fmt::SevenZ, "")
     } else if has(".zip") {
         (Fmt::Zip, "")
     } else if has(".tar") {
@@ -31,7 +37,8 @@ fn format_of(name: &str) -> (Fmt, &'static str) {
 }
 
 /// Create an archive whose format is chosen by the filename suffix:
-/// .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz (system `tar`) or .zip (system `zip`).
+/// .tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz (system `tar`), .tar.zst/.tzst (`tar` + `zstd`),
+/// .zip (system `zip`) or .7z (`7z`, package 7zip).
 /// A name without a known suffix becomes a plain .tar.
 pub fn create_archive(entries: &[PathBuf], directory: &Path, name: &str) -> io::Result<PathBuf> {
     let (fmt, suffix) = format_of(name);
@@ -66,6 +73,22 @@ fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, fmt: F
         names.push(file_name);
     }
 
+    if fmt == Fmt::Zst {
+        return create_tar_zst(&output, &directory, &names);
+    }
+    if fmt == Fmt::SevenZ {
+        // -snl menyimpan symlink sebagai symlink (tidak diikuti), seperti -y pada zip.
+        let mut args: Vec<std::ffi::OsString> = vec!["a".into(), "-y".into(), "-bd".into(), "-snl".into(), "--".into(), archive_name.clone().into()];
+        args.extend(names.iter().map(|n| (*n).to_os_string()));
+        let out = super::archive_view::sevenz_run(Some(&directory), &args)?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&output);
+            let text = String::from_utf8_lossy(&out.stdout);
+            let msg = text.lines().chain(String::from_utf8_lossy(&out.stderr).lines().collect::<Vec<_>>()).find(|l| l.contains("ERROR") || l.contains("Unsupported")).unwrap_or("status galat").to_string();
+            return Err(io::Error::other(format!("7z gagal: {msg}")));
+        }
+        return Ok(output);
+    }
     let mut command;
     if fmt == Fmt::Zip {
         // zip tidak punya -C: jalankan di folder sumber. -y menyimpan symlink sebagai symlink (tidak diikuti).
@@ -95,6 +118,58 @@ fn create_archive_with(entries: &[PathBuf], directory: &Path, name: &str, fmt: F
         return Err(io::Error::other(format!("{} gagal: {}", if fmt == Fmt::Zip { "zip" } else { "tar" }, msg.lines().next().unwrap_or("status galat"))));
     }
     Ok(output)
+}
+
+/// tar dialirkan ke `zstd -c` yang menulis `output`; berkas dihapus bila gagal.
+fn create_tar_zst(output: &Path, directory: &Path, names: &[&std::ffi::OsStr]) -> io::Result<PathBuf> {
+    use std::process::Stdio;
+    let missing = |what: &str, e: io::Error| {
+        if e.kind() == io::ErrorKind::NotFound {
+            io::Error::other(if what == "zstd" { "perintah zstd tidak terpasang (apk add zstd)".to_string() } else { "perintah tar tidak ditemukan".to_string() })
+        } else {
+            e
+        }
+    };
+    let file = std::fs::File::create_new(output)?;
+    let mut tar = Command::new("tar")
+        .arg("-cf")
+        .arg("-")
+        .arg("-C")
+        .arg(directory)
+        .arg("--")
+        .args(names)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| missing("tar", e))?;
+    let zstd = Command::new("zstd")
+        .arg("-q")
+        .arg("-c")
+        .stdin(tar.stdout.take().map_or_else(Stdio::null, Stdio::from))
+        .stdout(file)
+        .stderr(Stdio::piped())
+        .output();
+    let tar_out = tar.wait_with_output();
+    let fail = |msg: String| {
+        let _ = std::fs::remove_file(output);
+        Err(io::Error::other(msg))
+    };
+    let zstd = match zstd {
+        Ok(z) => z,
+        Err(e) => {
+            let _ = std::fs::remove_file(output);
+            return Err(missing("zstd", e));
+        }
+    };
+    let tar_out = tar_out?;
+    if !tar_out.status.success() {
+        return fail(format!("tar gagal: {}", String::from_utf8_lossy(&tar_out.stderr).lines().next().unwrap_or("status galat")));
+    }
+    if !zstd.status.success() {
+        return fail(format!("zstd gagal: {}", String::from_utf8_lossy(&zstd.stderr).lines().next().unwrap_or("status galat")));
+    }
+    Ok(output.to_path_buf())
 }
 
 #[cfg(test)]

@@ -17,6 +17,14 @@ lewat Ctrl+L atau klik kotak Address (mendukung `~`), muat ulang (F5), bersihkan
 urut menurut nama/ukuran/jenis/tanggal, splitter pohon/daftar yang bisa digeser, menu lewat Alt+F/E/V/H atau F10.
 Layar 16/24/32 bpp didukung (format piksel dibaca dari server X).
 
+Baru di 0.14.0 (arsip):
+- **Format arsip yang dijelajahi, diekstrak, dan dibuka seperti folder**: `.tar`, `.tar.gz/.tgz`, `.tar.bz2/.tbz2`, `.tar.xz/.txz` (perintah `tar`), `.zip` dan turunannya `.jar/.war/.whl/.xpi` (`unzip`), serta yang **baru**: `.tar.zst/.tzst` (`zstd` + `tar`), `.7z`, `.rar`, `.iso`, `.cpio`, `.deb`, `.rpm`, `.cab` (lewat 7-Zip), dan berkas tunggal `.gz/.bz2/.xz/.zst` (tampil sebagai arsip berisi satu berkas, diekstrak dengan perintah dekompresinya).
+- **Dibuat** (Ctrl+T, nama berakhiran): `.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.zip`, dan yang baru `.tar.zst` dan `.7z`. `.rar` hanya bisa dibaca (formatnya tertutup).
+- Paket tambahan sesuai format: `apk add 7zip` untuk 7z/rar/iso/cpio/deb/rpm/cab, `apk add zstd` untuk zst. Tanpa paketnya, rfm memberi pesan yang menyebut paket yang perlu dipasang; format lain tetap jalan.
+![ikon dan dialog arsip baru](docs/rfm-v0140-arsip.png)
+
+- Aman: jalur keluar folder dan symlink di dalam arsip (zip, 7z, tar) ditolak saat ekstrak; arsip 7z dibuat dengan symlink disimpan sebagai symlink (tidak diikuti). Arsip berpassword belum didukung (pesan galat dari 7z ditampilkan).
+
 Baru di 0.11.1:
 - Judul jendela dengan nama folder Arab (atau aksara lain) tampil benar, tidak lagi menjadi karakter rusak.
 
