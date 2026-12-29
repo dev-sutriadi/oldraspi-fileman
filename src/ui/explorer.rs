@@ -154,12 +154,9 @@ fn owner_of(uid: u32, gid: u32) -> String {
 
 /// Nama folder tujuan ekstrak bawaan: nama arsip tanpa akhiran tar.
 fn archive_stem(name: &str) -> String {
-    let l = name.to_ascii_lowercase();
-    for ext in [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".tar", ".zip"] {
-        if l.ends_with(ext) {
-            let n = &name[..name.len() - ext.len()];
-            return if n.is_empty() { "hasil".into() } else { n.to_string() };
-        }
+    if let Some(len) = fsops::archive_suffix_len(name) {
+        let n = &name[..name.len() - len];
+        return if n.is_empty() { "hasil".into() } else { n.to_string() };
     }
     format!("{name}-hasil")
 }
